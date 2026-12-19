@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>SharedCalendar.Desktop</AssemblyName>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../client/desktop/CalendarAddress.cs" />
+    <Compile Include="../../../client/desktop/DesktopInstance.cs" />
+    <Compile Include="../../../client/desktop/DesktopRelease.cs" />
+    <Compile Include="../../../client/desktop/DesktopUpdater.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,22 @@
+// Only these client files may leave the development machine.
+export const assets = {
+  '/': 'access/index.html',
+  '/updates/panel.mjs': 'updates/panel.mjs',
+  '/updates/panel.css': 'updates/panel.css',
+  '/updates/release.mjs': 'updates/release.mjs',
+  '/access.mjs': 'access/access.mjs',
+  '/access.css': 'access/access.css',
+  '/manifest.webmanifest': 'access/manifest.webmanifest',
+  '/icon.svg': 'access/icon.svg',
+  '/calendar-180.png': 'mobile/calendar-180.png',
+  '/calendar-192.png': 'mobile/calendar-192.png',
+  '/calendar-512.png': 'mobile/calendar-512.png',
+  '/reminders-sw.js': 'mobile/reminders-sw.js',
+  '/mobile/reminders.mjs': 'mobile/reminders.mjs',
+  '/calendar/month.mjs': 'calendar/month.mjs',
+  '/calendar/month.css': 'calendar/month.css',
+  '/calendar/occurrences.mjs': 'calendar/occurrences.mjs',
+  '/dates/index.mjs': 'dates/index.mjs',
+  '/sync/editor.mjs': 'sync/editor.mjs',
+  '/sync/editor.css': 'sync/editor.css',
+}

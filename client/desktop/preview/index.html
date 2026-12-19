@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="/access.css">
+<link rel="stylesheet" href="/calendar/month.css">
+<link rel="stylesheet" href="/sync/editor.css">
+<title>둘이 쓰는 달력 · 미리보기</title>
+<script type="module" src="preview.mjs"></script>
+</head>
+<body><main>
+<header class="brand"><img src="/icon.svg" alt="">둘이 쓰는 달력<span class="preview-note">미리보기 · 종료 시 초기화</span><button id="month-add" class="primary" type="button" title="선택한 날짜에 일정 추가 · 날짜를 두 번 눌러도 됩니다" hidden>＋ 일정 추가</button></header>
+<div id="app" class="schedule-dashboard">
+<section id="schedule-panel" aria-labelledby="schedule-heading"></section>
+</div>
+</main></body></html>

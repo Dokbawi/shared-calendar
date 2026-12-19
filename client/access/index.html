@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#146c56">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="/icon.svg">
+<link rel="apple-touch-icon" href="/calendar-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/access.css">
+<link rel="stylesheet" href="/updates/panel.css">
+<link rel="stylesheet" href="/calendar/month.css">
+<link rel="stylesheet" href="/sync/editor.css">
+<title>둘이 쓰는 달력</title>
+<script type="module" src="/access.mjs"></script>
+</head>
+<body>
+<main>
+<header class="brand"><img src="/icon.svg" width="34" height="34" alt=""><span>둘이 쓰는 달력</span><button type="button" id="jump-access" hidden>기기 설정</button><button id="month-add" class="primary" type="button" title="선택한 날짜에 일정 추가 · 날짜를 두 번 눌러도 됩니다" hidden>＋ 일정 추가</button></header>
+<div id="update-announcement" hidden><span role="status"></span><button type="button">업데이트 보기</button></div>
+<p id="status" role="status" aria-live="polite"></p>
+<section id="app">연결을 확인하고 있습니다.</section>
+</main>
+</body>
+</html>

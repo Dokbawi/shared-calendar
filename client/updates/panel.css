@@ -1,0 +1,20 @@
+.calendar-updates { display:grid; gap:8px; }
+.update-versions { display:flex; flex-wrap:wrap; gap:10px 22px; font-size:13px; }
+.update-versions div,.update-controls { display:flex; align-items:center; gap:8px; }
+.update-versions dt { color:var(--muted); }
+.update-versions dd { margin:0; font-variant-numeric:tabular-nums; font-weight:700; }
+#update-available,#desktop-available { color:var(--accent); }
+#desktop-restarting { background:var(--surface); color:inherit; border:1px solid var(--line); border-radius:12px; padding:18px; }
+#desktop-restarting::backdrop { background:#19382f61; }
+.calendar-updates details { margin:0; padding:4px 0; border:0; }
+.calendar-updates ul { margin-top:7px; padding-left:20px; }
+.calendar-updates li+li { margin-top:3px; }
+.update-controls { justify-content:space-between; flex-wrap:wrap; }
+.update-controls label { display:flex; align-items:center; gap:8px; min-height:40px; cursor:pointer; }
+.update-controls input { width:18px; height:18px; margin:0; accent-color:var(--accent); }
+#update-announcement { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:8px 0; color:var(--accent); }
+#update-announcement button { min-height:32px; flex:none; }
+.calendar-install dd { margin:3px 0 11px; }
+.calendar-install dt { font-weight:700; }
+.calendar-install dl { margin-top:10px; }
+.calendar-install summary:focus-visible,.calendar-updates summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }

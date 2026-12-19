@@ -1,0 +1,20 @@
+1 ICON "../desktop/calendar.ico"
+1 24 "calendar.manifest"
+1 VERSIONINFO
+FILEVERSION VERSION_COMMAS,0
+PRODUCTVERSION VERSION_COMMAS,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "ProductName", "Shared Calendar"
+      VALUE "FileDescription", "Shared Calendar Desktop"
+      VALUE "FileVersion", "VERSION_TEXT"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

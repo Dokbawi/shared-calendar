@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>SharedCalendar.Desktop</RootNamespace>
+    <ApplicationIcon>calendar.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4191.47" />
+    <InternalsVisibleTo Include="SharedCalendar.Desktop.Tests" />
+    <AssemblyMetadata Include="DesktopUpdatePublicKey" Value="$(DesktopUpdatePublicKey)"
+                      Condition="'$(DesktopUpdatePublicKey)' != ''" />
+    <EmbeddedResource Include="calendar.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <CalendarAsset Include="preview/index.html" Link="www/preview/index.html" Condition="Exists('preview/index.html')" />
+    <CalendarAsset Include="preview/preview.mjs" Link="www/preview/preview.mjs" Condition="Exists('preview/preview.mjs')" />
+    <CalendarAsset Include="../access/icon.svg;../access/access.css" Link="www/%(Filename)%(Extension)" />
+    <CalendarAsset Include="../calendar/month.css" Link="www/calendar/month.css" Condition="Exists('../calendar/month.css')" />
+    <CalendarAsset Include="../calendar/month.mjs" Link="www/calendar/month.mjs" Condition="Exists('../calendar/month.mjs')" />
+    <CalendarAsset Include="../calendar/occurrences.mjs" Link="www/calendar/occurrences.mjs" Condition="Exists('../calendar/occurrences.mjs')" />
+    <CalendarAsset Include="../dates/index.mjs" Link="www/dates/index.mjs" />
+    <CalendarAsset Include="../sync/editor.mjs;../sync/editor.css" Link="www/sync/%(Filename)%(Extension)" />
+    <CalendarAsset Include="../mobile/reminders.mjs" Link="www/mobile/reminders.mjs" Condition="Exists('../mobile/reminders.mjs')" />
+    <CalendarAsset Include="../../server/holidays/reference.mjs" Link="www/preview/reference.mjs" />
+    <Content Include="@(CalendarAsset)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="RemoveWebView2WpfReference" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference->WithMetadataValue('Filename', 'Microsoft.Web.WebView2.Wpf'))" />
+    </ItemGroup>
+  </Target>
+</Project>

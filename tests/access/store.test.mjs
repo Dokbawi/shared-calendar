@@ -1,0 +1,327 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { mkdtempSync, rmSync, rmdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
+import { Worker } from 'node:worker_threads'
+import { Access } from '../../server/access/store.mjs'
+
+const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
+
+function initialized(t) {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  return registerOwner(db)
+}
+
+function registerOwner(db) {
+  const access = new Access(db)
+  const initial = access.setup('소유자')
+  const { session } = access.request(initial.invite, '소유자 PC')
+  return { access, db, initial, session, owner: access.user(session) }
+}
+
+function inviteAndRequest(access, owner, target, purpose, name, device) {
+  const { invite, id, expires } = access.invite(owner, { target, purpose, name })
+  const issued = access.info(owner).invites.find(item => item.id === id)
+  assert.equal(issued.target, target)
+  assert.equal(issued.purpose, purpose)
+  assert.equal(issued.expires, expires)
+  const request = access.request(invite, device)
+  const received = access.info(owner).requests.find(item => item.id === id)
+  assert.equal(received.target, target)
+  assert.equal(received.purpose, purpose)
+  assert.equal(received.deviceName, device)
+  return { invite, ...request, id }
+}
+
+function approveAndClaim(access, owner, request) {
+  access.decide(owner, request.id, true, request.code)
+  return access.claim(request.pending).session
+}
+
+test('private setup establishes exactly one owner and uses independent hashed credentials', t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const access = new Access(db)
+  assert.equal(access.user(undefined), null)
+  assert.throws(() => access.request('A'.repeat(43), '제삼자'), { status: 410 })
+  assert.throws(() => access.info(null), { status: 403 })
+  assert.throws(() => access.setup(' '), { status: 400 })
+
+  const { invite, recovery } = access.setup(' 소유자 ')
+  assert.throws(() => access.setup('제삼자'), { status: 409 })
+  assert.throws(() => access.request(invite, ''), { status: 400 })
+  const { session } = access.request(invite, 'PC')
+  const owner = access.user(session)
+  assert.deepEqual(owner, { id: owner.id, memberId: owner.memberId, role: 'owner', name: '소유자' })
+  assert.throws(() => access.request(invite, '제삼자'), { status: 410 })
+  assert.equal(access.user(recovery), null)
+  const stored = db.prepare('SELECT session_hash, recovery_hash FROM access_devices, access_members').get()
+  assert.match(stored.session_hash, /^[0-9a-f]{64}$/)
+  assert.match(stored.recovery_hash, /^[0-9a-f]{64}$/)
+  assert.notEqual(stored.session_hash, session)
+  assert.notEqual(stored.recovery_hash, recovery)
+})
+
+test('pending approval binds one token to one device, and existing people can add devices', t => {
+  const { access, owner, db } = initialized(t)
+  const { invite } = access.invite(owner, { target: 'friend', purpose: 'join', name: '친구' })
+  assert.match(db.prepare('SELECT invite_hash FROM access_invites').get().invite_hash, /^[a-f0-9]{64}$/)
+  const request = access.request(invite, '친구 휴대폰')
+  const { id } = access.info(owner).requests[0]
+  const consumed = db.prepare('SELECT invite_hash, pending_hash FROM access_invites').get()
+  assert.equal(consumed.invite_hash, null)
+  assert.match(consumed.pending_hash, /^[a-f0-9]{64}$/)
+  assert.match(request.code, /^\d{6}$/)
+  assert.deepEqual(access.claim(request.pending), { waiting: true })
+  assert.equal(access.user(request.pending), null)
+  assert.throws(() => access.claim(request.code), { status: 410 })
+  assert.throws(() => access.request(invite, '제삼자'), { status: 410 })
+  const phoneSession = approveAndClaim(access, owner, { ...request, id })
+  const friend = access.user(phoneSession)
+  assert.equal(friend.role, 'friend')
+  assert.equal(friend.name, '친구')
+  assert.throws(() => access.claim(request.pending), { status: 410 })
+  assert.throws(() => access.info(friend), { status: 403 })
+  assert.throws(() => access.invite(friend, { target: 'owner', purpose: 'device' }), { status: 403 })
+  assert.throws(() => access.invite(owner, { target: 'friend', purpose: 'join', name: '제삼자' }), { status: 409 })
+
+  const pc = inviteAndRequest(access, owner, 'friend', 'device', undefined, '친구 PC')
+  const pcSession = approveAndClaim(access, owner, pc)
+  const friendPc = access.user(pcSession)
+  assert.equal(friendPc.memberId, friend.memberId)
+  assert.notEqual(friendPc.id, friend.id)
+  assert.notEqual(pcSession, phoneSession)
+  const ownerPhone = inviteAndRequest(access, owner, 'owner', 'device', undefined, '소유자 휴대폰')
+  const secondOwner = access.user(approveAndClaim(access, owner, ownerPhone))
+  assert.equal(secondOwner.memberId, owner.memberId)
+  assert.notEqual(secondOwner.id, owner.id)
+  assert.equal(access.info(secondOwner).devices.length, 4)
+})
+
+test('invite purpose is required and agrees with the target and membership', t => {
+  const { access, owner } = initialized(t)
+  assert.throws(() => access.invite(owner, { target: 'owner' }), { status: 400 })
+  assert.throws(() => access.invite(owner, { target: 'owner', purpose: 'other' }), { status: 400 })
+  assert.throws(() => access.invite(owner, { target: 'owner', purpose: 'join' }), { status: 400 })
+  assert.throws(() => access.invite(owner, { target: 'anyone', purpose: 'device' }), { status: 400 })
+  assert.throws(() => access.invite(owner, { target: 'friend', purpose: 'join' }), { status: 400 })
+  assert.throws(() => access.invite(owner, { target: 'friend', purpose: 'device', name: '친구' }), { status: 409 })
+  assert.deepEqual(access.info(owner).invites, [])
+
+  const signingUp = inviteAndRequest(access, owner, 'friend', 'join', '친구', '첫 휴대폰')
+  const friend = access.user(approveAndClaim(access, owner, signingUp))
+  access.revoke(owner, friend.id)
+  assert.throws(() => access.invite(owner, { target: 'friend', purpose: 'join', name: '친구' }), { status: 409 })
+  assert.throws(() => access.invite(owner, { target: 'friend', purpose: 'device', name: '다른 이름' }), { status: 409 })
+
+  const reconnecting = inviteAndRequest(access, owner, 'friend', 'device', '친구', '새 PC')
+  assert.equal(access.user(approveAndClaim(access, owner, reconnecting)).memberId, friend.memberId)
+})
+
+test('legacy invitations preserve the original target and purpose on reopen', t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  let access = new Access(db)
+  const { invite } = access.setup('소유자')
+  const reopenLegacySchema = () => {
+    db.exec('ALTER TABLE access_invites DROP COLUMN purpose')
+    return new Access(db)
+  }
+
+  access = reopenLegacySchema()
+  const owner = access.user(access.request(invite, '소유자 PC').session)
+  const join = inviteAndRequest(access, owner, 'friend', 'join', '친구', '휴대폰')
+  access = reopenLegacySchema()
+  assert.equal(access.info(owner).requests[0].purpose, 'join')
+  const friend = access.user(approveAndClaim(access, owner, join))
+
+  const extra = inviteAndRequest(access, owner, 'friend', 'device', undefined, '추가 PC')
+  access = reopenLegacySchema()
+  assert.equal(access.info(owner).requests[0].purpose, 'device')
+  assert.equal(access.user(approveAndClaim(access, owner, extra)).memberId, friend.memberId)
+})
+
+test('cancel, reissue, mismatch, rejection and exact deadlines invalidate access', t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { access, owner, session, initial } = initialized(t)
+  const cancelled = access.invite(owner, { target: 'owner', purpose: 'device' })
+  access.cancel(owner, access.info(owner).invites[0].id)
+  assert.throws(() => access.request(cancelled.invite, '취소'), { status: 410 })
+
+  const replaced = access.invite(owner, { target: 'owner', purpose: 'device' })
+  const replacement = access.invite(owner, { target: 'owner', purpose: 'device' })
+  assert.throws(() => access.request(replaced.invite, '재발급'), { status: 410 })
+  now = replacement.expires - 1
+  const pending = access.request(replacement.invite, '만료 직전')
+  assert.equal(pending.expires, replacement.expires)
+  const expiredId = access.info(owner).requests[0].id
+  now = replacement.expires
+  assert.throws(() => access.decide(owner, expiredId, true, pending.code), { status: 410 })
+  assert.throws(() => access.claim(pending.pending), { status: 410 })
+
+  const expired = access.invite(owner, { target: 'owner', purpose: 'device' })
+  now += 10 * MINUTE
+  assert.throws(() => access.request(expired.invite, '만료'), { status: 410 })
+
+  const wrong = inviteAndRequest(access, owner, 'owner', 'device', undefined, '불일치')
+  const different = wrong.code === '000000' ? '999999' : '000000'
+  assert.throws(() => access.decide(owner, wrong.id, true, different), { status: 400 })
+  assert.throws(() => access.claim(wrong.pending), { status: 410 })
+  assert.throws(() => access.decide(owner, wrong.id, true, wrong.code), { status: 410 })
+
+  const denied = inviteAndRequest(access, owner, 'owner', 'device', undefined, '거절 기기')
+  access.decide(owner, denied.id, false)
+  assert.throws(() => access.claim(denied.pending), { status: 410 })
+
+  const unclaimed = inviteAndRequest(access, owner, 'owner', 'device', undefined, '기존 승인')
+  access.decide(owner, unclaimed.id, true, unclaimed.code)
+  access.invite(owner, { target: 'owner', purpose: 'device' })
+  assert.throws(() => access.claim(unclaimed.pending), { status: 410 })
+
+  now += 90 * DAY
+  assert.equal(access.user(session), null)
+  assert.throws(() => access.info(owner), { status: 403 })
+  const recovered = access.recover(initial.recovery, '만료 후 소유자')
+  assert.equal(access.user(recovered.session).memberId, owner.memberId)
+})
+
+test('revoke, logout and friend removal block stale devices and outstanding approval', t => {
+  const { access, owner } = initialized(t)
+  const phone = inviteAndRequest(access, owner, 'friend', 'join', '친구', '휴대폰')
+  const lostSession = approveAndClaim(access, owner, phone)
+  const lostDevice = access.user(lostSession)
+  assert.throws(() => access.revoke(lostDevice, owner.id), { status: 403 })
+
+  const desktop = inviteAndRequest(access, owner, 'friend', 'device', undefined, 'PC')
+  const desktopSession = approveAndClaim(access, owner, desktop)
+  const desktopUser = access.user(desktopSession)
+  access.revoke(owner, lostDevice.id)
+  assert.equal(access.user(lostSession), null)
+  assert.ok(access.user(desktopSession))
+  access.logout(desktopUser)
+  assert.equal(access.user(desktopSession), null)
+  assert.equal(access.info(owner).friendName, desktopUser.name)
+
+  const active = inviteAndRequest(access, owner, 'friend', 'device', undefined, '새 PC')
+  const activeSession = approveAndClaim(access, owner, active)
+  const outstanding = inviteAndRequest(access, owner, 'friend', 'device', undefined, '새 휴대폰')
+  access.decide(owner, outstanding.id, true, outstanding.code)
+  access.removeFriend(owner)
+  assert.equal(access.user(activeSession), null)
+  assert.equal(access.info(owner).friendName, null)
+  assert.throws(() => access.claim(outstanding.pending), { status: 410 })
+  assert.deepEqual(access.info(owner).devices.map(device => device.role), ['owner'])
+
+  const successor = inviteAndRequest(access, owner, 'friend', 'join', '새 친구', '새 친구 휴대폰')
+  const newFriend = access.user(approveAndClaim(access, owner, successor))
+  assert.equal(newFriend.name, '새 친구')
+  assert.notEqual(newFriend.memberId, lostDevice.memberId)
+})
+
+test('owner recovery rotates the code and restore invalidates every prior credential', t => {
+  const { access, owner, session, initial } = initialized(t)
+  const friend = inviteAndRequest(access, owner, 'friend', 'join', '친구', '친구 기기')
+  const friendSession = approveAndClaim(access, owner, friend)
+  const ownerPhone = inviteAndRequest(access, owner, 'owner', 'device', undefined, '잃어버린 기기')
+  const lostSession = approveAndClaim(access, owner, ownerPhone)
+  access.revoke(owner, access.user(lostSession).id)
+
+  const waiting = inviteAndRequest(access, owner, 'friend', 'device', undefined, '대기 기기')
+  const unused = access.invite(owner, { target: 'owner', purpose: 'device' })
+  const recovered = access.recover(initial.recovery, '복구 기기')
+  const recoveredOwner = access.user(recovered.session)
+  assert.equal(recoveredOwner.memberId, owner.memberId)
+  assert.ok(access.user(friendSession))
+  assert.equal(access.user(session), null)
+  assert.equal(access.user(lostSession), null)
+  assert.throws(() => access.info(owner), { status: 403 })
+  assert.throws(() => access.claim(waiting.pending), { status: 410 })
+  assert.throws(() => access.request(unused.invite, '다시 시도'), { status: 410 })
+  assert.throws(() => access.recover(initial.recovery, '다시 시도'), { status: 410 })
+
+  const outstanding = inviteAndRequest(access, recoveredOwner, 'owner', 'device', undefined, '복원 전')
+  const reset = access.invalidateAll()
+  assert.equal(access.user(friendSession), null)
+  assert.equal(access.user(recovered.session), null)
+  assert.throws(() => access.claim(outstanding.pending), { status: 410 })
+  assert.throws(() => access.recover(recovered.recovery, '다시 시도'), { status: 410 })
+  const restored = access.recover(reset.recovery, '서버 복원 후')
+  assert.equal(access.user(restored.session).memberId, owner.memberId)
+})
+
+test('failed session insert preserves one approved request for retry', t => {
+  const { access, owner, db } = initialized(t)
+  const request = inviteAndRequest(access, owner, 'friend', 'join', '친구', '친구 기기')
+  access.decide(owner, request.id, true, request.code)
+  db.exec("CREATE TRIGGER fail_session BEFORE INSERT ON access_devices BEGIN SELECT RAISE(ABORT, 'test session failure'); END")
+  assert.throws(() => access.claim(request.pending), /test session failure/)
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM access_members WHERE role = 'friend'").get().count, 0)
+  db.exec('DROP TRIGGER fail_session')
+  assert.equal(access.user(access.claim(request.pending).session).role, 'friend')
+  assert.throws(() => access.claim(request.pending), { status: 410 })
+})
+
+test('concurrent SQLite connections consume an invite once and retain it across restart', { timeout: 10_000 }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'calendar-access-'))
+  const path = join(directory, 'access.sqlite')
+  t.after(() => {
+    rmSync(path, { force: true })
+    rmdirSync(directory)
+  })
+  const db = new DatabaseSync(path)
+  const { access, session, owner } = registerOwner(db)
+  const { invite } = access.invite(owner, { target: 'friend', purpose: 'join', name: '친구' })
+  db.close()
+
+  const gate = new SharedArrayBuffer(4)
+  const workerSource = [
+    "import { parentPort, workerData } from 'node:worker_threads'",
+    "import { DatabaseSync } from 'node:sqlite'",
+    'const { Access } = await import(workerData.module)',
+    'const db = new DatabaseSync(workerData.path)',
+    'const access = new Access(db)',
+    'const gate = new Int32Array(workerData.gate)',
+    "parentPort.postMessage('ready')",
+    'Atomics.wait(gate, 0, 0, 5000)',
+    'try {',
+    '  access.request(workerData.invite, workerData.device)',
+    '  parentPort.postMessage(200)',
+    '} catch (error) {',
+    '  if (!error.status) throw error',
+    '  parentPort.postMessage(error.status)',
+    '} finally {',
+    '  db.close()',
+    '}',
+  ].join('\n')
+  const workerUrl = new URL('data:text/javascript,' + encodeURIComponent(workerSource))
+  const workers = ['첫 요청', '둘째 요청'].map(device => new Worker(workerUrl, {
+    workerData: { gate, path, invite, device, module: new URL('../../server/access/store.mjs', import.meta.url).href },
+  }))
+
+  try {
+    await Promise.all(workers.map(worker => once(worker, 'message')))
+    const results = Promise.all(workers.map(worker => once(worker, 'message')))
+    const exits = Promise.all(workers.map(worker => once(worker, 'exit')))
+    const latch = new Int32Array(gate)
+    Atomics.store(latch, 0, 1)
+    Atomics.notify(latch, 0)
+    assert.deepEqual((await results).flat().sort(), [200, 410])
+    assert.deepEqual((await exits).flat(), [0, 0])
+    const reopened = new DatabaseSync(path)
+    try {
+      const afterRestart = new Access(reopened)
+      assert.equal(afterRestart.info(afterRestart.user(session)).requests.length, 1)
+      assert.throws(() => afterRestart.request(invite, '재시도'), { status: 410 })
+    } finally {
+      reopened.close()
+    }
+  } finally {
+    await Promise.all(workers.map(worker => worker.terminate()))
+  }
+})
