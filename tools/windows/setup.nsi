@@ -28,17 +28,24 @@ ShowInstDetails nevershow
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Korean"
 
-!macro CheckClosed
-  ${If} ${FileExists} "$INSTDIR\SharedCalendar.Desktop.exe"
+!macro CheckUnlocked FILE
+  ${If} ${FileExists} "$INSTDIR\${FILE}"
     ClearErrors
-    FileOpen $0 "$INSTDIR\SharedCalendar.Desktop.exe" a
+    FileOpen $0 "$INSTDIR\${FILE}" a
     ${If} ${Errors}
-      MessageBox MB_OK|MB_ICONEXCLAMATION "작업 표시줄에서 달력을 종료하고 다시 시도하세요." /SD IDOK
+      MessageBox MB_OK|MB_ICONEXCLAMATION "달력과 주소 설정 창을 모두 종료하고 다시 시도하세요." /SD IDOK
       Abort
     ${EndIf}
     FileClose $0
   ${EndIf}
 !macroend
+
+!macro CheckClosed
+  !insertmacro CheckUnlocked "CalendarStart.exe"
+  !insertmacro CheckUnlocked "SharedCalendar.Desktop.exe"
+  !insertmacro CheckUnlocked "runtimes\win-x64\native\WebView2Loader.dll"
+!macroend
+
 Function .onInit
   ${IfNot} ${RunningX64}
     MessageBox MB_OK "Windows x64가 필요합니다." /SD IDOK
@@ -60,7 +67,9 @@ Section "달력"
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\CalendarStart.exe"
   CreateShortcut "$SMPROGRAMS\${APP} 주소 설정.lnk" "$INSTDIR\CalendarStart.exe" "--settings"
   ReadRegStr $0 HKCU "${ENTRY}" "InstallLocation"
+  ReadRegDWORD $2 HKCU "Software\${ID}" "StartupDisabled"
   ${If} $0 == ""
+  ${AndIf} $2 != 1
     ClearErrors
     ReadRegStr $1 HKCU "${RUN}" "${ID}"
     ${If} ${Errors}
@@ -83,17 +92,26 @@ Section "Uninstall"
     Abort
   ${EndIf}
   !insertmacro CheckClosed
+  ClearErrors
+  Delete "$INSTDIR\CalendarStart.exe"
+  Delete "$INSTDIR\SharedCalendar.Desktop.exe"
+  Delete "$INSTDIR\runtimes\win-x64\native\WebView2Loader.dll"
+  ${If} ${Errors}
+    MessageBox MB_OK|MB_ICONEXCLAMATION "파일을 제거하지 못했습니다. 달력과 주소 설정 창을 종료한 후 다시 시도하세요." /SD IDOK
+    Abort
+  ${EndIf}
   ReadRegStr $0 HKCU "${RUN}" "${ID}"
   ${If} $0 == '${START}'
     DeleteRegValue HKCU "${RUN}" "${ID}"
+    DeleteRegValue HKCU "Software\${ID}" "StartupDisabled"
+    DeleteRegKey /ifempty HKCU "Software\${ID}"
+  ${ElseIf} $0 == ""
+    WriteRegDWORD HKCU "Software\${ID}" "StartupDisabled" 1
   ${EndIf}
   DeleteRegKey HKCU "${ENTRY}"
   Delete "$SMPROGRAMS\${APP}.lnk"
   Delete "$SMPROGRAMS\${APP} 주소 설정.lnk"
   Delete "$DESKTOP\${APP}.lnk"
-  Delete "$INSTDIR\CalendarStart.exe"
-  Delete "$INSTDIR\SharedCalendar.Desktop.exe"
-  Delete "$INSTDIR\runtimes\win-x64\native\WebView2Loader.dll"
   RMDir "$INSTDIR\runtimes\win-x64\native"
   RMDir "$INSTDIR\runtimes\win-x64"
   RMDir "$INSTDIR\runtimes"

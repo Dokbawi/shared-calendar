@@ -446,10 +446,16 @@ test('local Worker protects access, syncs two people and persists across restart
   assert.ok(importedEvents.every(event=>event.visibility==='private' && event.authorId===ownerUser.memberId))
   assert.equal((await list(replacement)).events.length,1)
   const [edited,removed] = importedEvents
-  await save(recovered,{id:edited.id, version:1, requestId:randomUUID(), title:'Edited after import'})
+  const editedImport = await save(recovered,{id:edited.id, version:1, requestId:randomUUID(), title:'Edited after import'})
   await save(recovered,{id:removed.id,version:1,requestId:randomUUID(),action:'delete'})
-  assert.deepEqual(await imported(recovered,{...saveImport,visibility:'shared'}),{input:782,added:0,skipped:782})
-  assert.equal((await detail(recovered,edited.id)).event.title,'Edited after import')
+  await runtime.dispose()
+  await start()
+  const noNewImports = {input:782,added:0,skipped:782}
+  assert.deepEqual(await detail(recovered,edited.id),editedImport)
+  await detail(recovered,removed.id,404)
+  assert.deepEqual(await imported(recovered,preview),noNewImports)
+  assert.deepEqual(await imported(recovered,{...saveImport,visibility:'shared'}),noNewImports)
+  assert.deepEqual(await detail(recovered,edited.id),editedImport)
   await detail(recovered,removed.id,404)
   const duplicateRows=text+'\n783. Fixture 0'
   assert.deepEqual(await imported(recovered,{...saveImport,text:duplicateRows,visibility:'shared'}),
@@ -457,7 +463,7 @@ test('local Worker protects access, syncs two people and persists across restart
   const friendImports=(await list(replacement)).events.filter(event=>event.title.startsWith('Fixture '))
   assert.deepEqual(friendImports.map(event=>event.title),['Fixture 0'])
   assert.equal(friendImports[0].visibility,'shared')
-  t.diagnostic('CalendarTask 782 rows, invalid format, authority, deliberate rollback, replay after edit/delete, identical row multiplicity, explicit sharing')
+  t.diagnostic('CalendarTask 782 rows, invalid format, authority, deliberate rollback, reopen and replay after edit/delete, identical row multiplicity, explicit sharing')
   assert.equal(blockedFetches, 0)
   t.diagnostic('R35 persisted access, events and retry ledger across local runtime restart; reconnected WebSocket and shared deletion')
   t.diagnostic('R36–R37 owner-only edit preference, failed persistence, live updates, stale write denial and retry after re-enable')
