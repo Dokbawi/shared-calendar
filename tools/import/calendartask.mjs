@@ -1,38 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { prepare, importLocal } from './private.mjs';
+import { importLocal } from './private.mjs';
+import { parseCalendarTask } from '../../client/access/calendar-task.mjs';
 
 // CalendarTask for Windows, Text export. Reject ambiguous records instead of dropping lines.
 export function parseText(bytes) {
-  const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
-  const lines=text.split(/\r\r?\n|\n|\r/);
-  const rows=[];
-  const dates=new Set();
-  let date=null, separator=false, number=0;
-  for(const line of lines){
-    if(line==='')continue;
-    if(separator){
-      if(!/^-{80}$/.test(line))throw Error('SEPARATOR');
-      separator=false;
-      continue;
-    }
-    const header=/^\[(\d{4}-\d\d-\d\d)\]$/.exec(line);
-    if(header){
-      if((date&&!number)||dates.has(header[1]))throw Error('HEADER');
-      date=header[1];
-      dates.add(date);
-      separator=true;
-      number=0;
-      continue;
-    }
-    const item=/^([1-9]\d*)\. ([\s\S]+)$/.exec(line);
-    if(!date||!item||Number(item[1])!==++number)throw Error('ITEM');
-    rows.push({date,title:item[2]});
-  }
-  if(!number||separator)throw Error('INCOMPLETE');
-  prepare(rows);
-  return rows;
+  return parseCalendarTask(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
 }
 
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){

@@ -679,7 +679,11 @@ impl Session {
             return;
         }
 
-        if meta.action != "check" && self.pending_update.borrow().is_some() {
+        if meta.action == "calendar-export" {
+            let ok = crate::export::open();
+            let reply = serde_json::json!({"id": meta.id, "ok": ok});
+            self.reply(Some(core), &reply.to_string(), false);
+        } else if meta.action != "check" && self.pending_update.borrow().is_some() {
             self.reply(Some(core), &failed_reply(&meta.id), false);
         } else if meta.action == "stage" {
             let options = self.options.clone();

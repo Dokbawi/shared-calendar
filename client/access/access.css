@@ -60,6 +60,11 @@ footer{display:flex;gap:6px;justify-content:space-between;align-items:center}
 .shared-editing input[role=switch]:indeterminate::before{left:13px}
 .shared-editing input[role=switch]:is(:disabled,[aria-disabled="true"]){opacity:.55;cursor:wait}
 .shared-editing-status:not(:empty){margin-top:6px;color:var(--muted);font-size:12px}
+.calendar-import{width:min(92vw,470px);max-height:90vh;padding:18px;border:1px solid var(--line);border-radius:10px;color:var(--ink)}
+.calendar-import::backdrop{background:#19382f73}
+.calendar-import ol{padding-inline-start:18px}
+.calendar-import>*+*{margin-top:10px}
+.calendar-import .actions{flex-wrap:wrap}
 @media(forced-colors:active){
   .shared-editing input[role=switch]{border-color:ButtonText}
   .shared-editing input[role=switch]::before{background:ButtonText}

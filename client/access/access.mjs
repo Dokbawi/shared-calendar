@@ -1,5 +1,6 @@
 import {mountSchedule} from '/sync/editor.mjs';
 import {installGuide, mountUpdates, updatePanel} from '/updates/panel.mjs';
+import {importPanel, mountCalendarImport} from '/access/import-calendar.mjs';
 
 const app=document.querySelector('#app'), status=document.querySelector('#status');
 let stream,me,waiting,claimTimer,lastInfo,schedule,reconnectTimer,disposeUpdates;
@@ -131,7 +132,7 @@ async function dashboard(websocket){
    '<section class="share-actions">'+button('달력 주소 복사','copy-address')+(owner?button('기기 초대','open-invite','','primary'):'')+'</section>'+
    (owner?'<section class="line shared-editing"><label>공유 일정 함께 편집<input id="shared-editing" type="checkbox" role="switch" aria-describedby="shared-editing-help" disabled></label>'+
     '<p class="muted" id="shared-editing-help">끄면 상대가 쓴 일정은 읽기만 할 수 있어요. 공개 범위는 작성자만 바꿀 수 있어요.</p>'+
-    '<p class="shared-editing-status" id="shared-editing-status" role="status"></p></section>':'')+
+    '<p class="shared-editing-status" id="shared-editing-status" role="status"></p></section>'+importPanel:'')+
    (owner?'<form id="invite" hidden><label>연결할 사람<select name="target"><option value="friend">친구</option><option value="owner">나</option></select></label>'+
     '<label>초대 용도<select name="purpose"><option value="join">친구 첫 참여</option><option value="device">기존 멤버의 기기 추가</option></select></label>'+
     '<label id="name">친구 이름<input name="name" maxlength="24" placeholder="첫 초대 시 입력"></label>'+
@@ -159,6 +160,7 @@ async function dashboard(websocket){
       renderEditingSetting();
     },
   });
+  if(owner)mountCalendarImport(el('device-settings'),api,()=>void schedule?.refresh());
   if(toggle){
     renderEditingSetting();
     toggle.addEventListener('change',async()=>{

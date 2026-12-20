@@ -2,7 +2,8 @@ import {DurableObject} from 'cloudflare:workers'
 import {createHash, timingSafeEqual} from 'node:crypto'
 import {Buffer} from 'node:buffer'
 import {Access} from '../access/store.mjs'
-import {Events} from '../events/store.mjs'
+import {Events,calendarTaskPath} from '../events/store.mjs'
+import {maxImportRequestBytes} from '../../client/access/calendar-task.mjs'
 import {createHolidays} from '../holidays/index.mjs'
 import {database} from './database.mjs'
 import {assets} from './assets.mjs'
@@ -97,14 +98,14 @@ export const calendarWorker = desktop => ({
 })
 export default calendarWorker()
 
-async function bodyOf(request) {
+async function bodyOf(request, maxBytes=8192) {
   if(request.headers.get('Content-Type')?.split(';')[0]!=='application/json')
     fail(415,'JSON만 사용할 수 있어요.')
   const chunks=[]
   let size=0
   for await(const chunk of request.body ?? []) {
     size+=chunk.byteLength
-    if(size>8192) fail(413,'요청이 너무 커요.')
+    if(size>maxBytes) fail(413,'요청이 너무 커요.')
     chunks.push(chunk)
   }
   let body
@@ -142,9 +143,22 @@ export class CalendarRoom extends DurableObject {
       const path=url.pathname
       if(request.method==='POST' && ['/api/request','/api/recover','/api/claim'].includes(path))
         this.limit(ip+path,path==='/api/claim'?100:12)
-      const body=request.method==='POST'?await bodyOf(request):null
       const cookies=request.headers.get('Cookie') || ''
       const token=cookies.match(/(?:^|; *)__Host-dualcal=([a-zA-Z0-9_-]{43})(?:;|$)/)?.[1]
+      if(path===calendarTaskPath && request.method==='POST'){
+        const owner=token && this.access.user(token)
+        if(!owner) fail(401,invalid)
+        if(owner.role!=='owner') fail(403,'소유자만 일정을 가져올 수 있어요.')
+        this.limit(owner.memberId+path,12)
+        const body=await bodyOf(request,maxImportRequestBytes)
+        const active=this.access.user(token)
+        if(!active) fail(401,invalid)
+        const result=this.events.importCalendarTask(active,body)
+        if(body.action==='save' && result.added)
+          this.notify('events',body.visibility==='shared'?null:active.memberId)
+        return json(result)
+      }
+      const body=request.method==='POST'?await bodyOf(request):null
       const user=token && this.access.user(token)
       if(request.method==='GET'){
         if(path==='/api/me') return json({user:user||null,transport:'websocket'})

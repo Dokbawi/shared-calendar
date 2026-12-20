@@ -52,3 +52,18 @@ test('CalendarTask BOM, CRCRLF, Unicode, original spacing and numbered date sect
   }
   assert.throws(()=>parseText(Buffer.from([255,255])));
 });
+
+test('current CalendarTask picker recognizes previously migrated source keys even after removing rows',()=>{
+  const db=new DatabaseSync(':memory:');
+  try {
+    const raw=Buffer.from('\ufeff[2026-12-18]\r\r\n'+'-'.repeat(80)+'\r\r\n1.  한글 ☀️ \r\r\n2.  한글 ☀️ ');
+    const legacyRows=parseText(raw);
+    assert.equal(migrate(db,legacyRows).inserted,2);
+    const events=new Events(db),owner={role:'owner',memberId:'owner'};
+    db.exec('DELETE FROM events');
+    const text=new TextDecoder().decode(raw);
+    const attach={action:'save',text,visibility:'shared'};
+    assert.deepEqual(events.importCalendarTask(owner,attach),{input:2,added:0,skipped:2});
+    assert.deepEqual(events.list(owner),[]);
+  } finally {db.close()}
+});

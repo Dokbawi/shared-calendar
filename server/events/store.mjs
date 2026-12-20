@@ -1,4 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { maxImportBytes, maxImportRows, parseCalendarTask } from '../../client/access/calendar-task.mjs'
+import { prepare } from './import-source.mjs'
+
+export const calendarTaskPath = '/api/import/calendar-task'
 
 const importOwner = '@import-owner'
 const newEvent = { notes: '', done: false, start: null, end: null }
@@ -157,6 +161,17 @@ export class Events {
         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         WHERE NOT EXISTS (SELECT 1 FROM event_import_sources WHERE source_key = ?)
       `),
+      countImported: db.prepare(`
+        SELECT count(*) AS count FROM json_each(?) AS keys
+        JOIN event_import_sources ON source_key = keys.value
+      `),
+      importCalendarTask: db.prepare(`
+        INSERT INTO events (id, date, title, notes, visibility, author_id, updated_by, source_key)
+        SELECT value ->> 0, value ->> 1, value ->> 2, '', ?, ?, ?, value ->> 3
+        FROM json_each(?)
+        WHERE NOT EXISTS (SELECT 1 FROM event_import_sources WHERE source_key = value ->> 3)
+        ORDER BY key
+      `),
     }
   }
 
@@ -273,5 +288,32 @@ export class Events {
         || !/^[a-f\d]+$/i.test(input.sourceKey)) fail(400, '이전 원본 식별자를 확인해 주세요.')
     const key = input.sourceKey.toLowerCase()
     return this.#sql.import.run(randomUUID(), ...fields(input), importOwner, importOwner, key, key).changes === 1
+  }
+
+  importCalendarTask(user, input) {
+    if (user?.role !== 'owner') fail(403, '소유자만 일정을 가져올 수 있어요.')
+    const {text, action, visibility = 'private'} = input
+    if (!['preview','save'].includes(action) || !['private','shared'].includes(visibility)
+        || typeof text !== 'string') fail(400, '가져오기 설정을 확인해 주세요.')
+    if (new TextEncoder().encode(text).byteLength > maxImportBytes)
+      fail(413, '파일이 너무 커요. 기간을 나눠 다시 내보내 주세요.')
+    let rows
+    try {
+      rows = prepare(parseCalendarTask(text, maxImportRows))
+    } catch (error) {
+      if (error.message === 'TOO_MANY') fail(413, '일정이 너무 많아요. 기간을 나눠 다시 내보내 주세요.')
+      fail(400, 'CalendarTask에서 내보낸 UTF-8 텍스트 파일을 확인해 주세요.')
+    }
+    const inputCount = rows.length
+    if (action === 'preview') {
+      const {count} = this.#sql.countImported.get(JSON.stringify(rows.map(row => row.sourceKey)))
+      return {input:inputCount, added:inputCount - count, skipped:count}
+    }
+    return this.#write(() => {
+      const values = rows.map(row => [randomUUID(), row.date, row.title, row.sourceKey])
+      const {changes:added} = this.#sql.importCalendarTask.run(visibility, user.memberId, user.memberId,
+        JSON.stringify(values))
+      return {input:inputCount, added, skipped:inputCount - added}
+    })
   }
 }

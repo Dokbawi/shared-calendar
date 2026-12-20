@@ -5,6 +5,8 @@ export const assets = {
   '/updates/panel.css': 'updates/panel.css',
   '/updates/release.mjs': 'updates/release.mjs',
   '/access.mjs': 'access/access.mjs',
+  '/access/calendar-task.mjs': 'access/calendar-task.mjs',
+  '/access/import-calendar.mjs': 'access/import-calendar.mjs',
   '/access.css': 'access/access.css',
   '/manifest.webmanifest': 'access/manifest.webmanifest',
   '/icon.svg': 'access/icon.svg',

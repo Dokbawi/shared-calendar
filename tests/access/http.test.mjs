@@ -69,6 +69,17 @@ test('HTTPS two-person access, single use, CSRF, owner checks, live revocation a
   assert.equal(user.role,'friend');
   assert.equal((await call('/api/invite',{target:'owner'},friend.cookie)).status,403);
   assert.equal((await call('/api/access',null,friend.cookie)).status,403);
+  const importFile={action:'preview',text:'[2027-01-01]\n'+'-'.repeat(80)+'\n1. 가상 내보내기'};
+  const importPath='/api/import/calendar-task';
+  assert.equal((await call(importPath,importFile,friend.cookie)).status,403);
+  assert.equal((await call(importPath,importFile)).status,401);
+  const expected={input:1,added:1,skipped:0};
+  assert.deepEqual((await call(importPath,importFile,owner.cookie)).body,expected);
+  assert.equal((await admin('events')).body.events.length,0);
+  assert.deepEqual((await call(importPath,{...importFile,action:'save'},owner.cookie)).body,expected);
+  assert.equal((await admin('events')).body.events[0].visibility,'private');
+  assert.equal((await call('/api/events',null,friend.cookie)).body.events.length,0);
+  assert.deepEqual((await call(importPath,importFile,owner.cookie)).body,{input:1,added:0,skipped:1});
   const sse=await call('/api/stream',null,friend.cookie);
   let frames='';
   sse.on('data',chunk=>frames+=chunk);

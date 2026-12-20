@@ -2,7 +2,8 @@ import {createHash} from 'node:crypto';
 import {createServer} from 'node:https';
 import {releaseManifest} from '../release.mjs';
 import {readFileSync} from 'node:fs';
-import {Events} from '../events/store.mjs';
+import {Events,calendarTaskPath} from '../events/store.mjs';
+import {maxImportRequestBytes} from '../../client/access/calendar-task.mjs';
 import {Access} from './store.mjs';
 
 const staticFiles = new Map([
@@ -11,6 +12,8 @@ const staticFiles = new Map([
   ['/updates/release.mjs', ['updates/release.mjs','text/javascript']],
   ['/updates/panel.css', ['updates/panel.css','text/css']],
   ['/access.mjs', ['access/access.mjs', 'text/javascript']],
+  ['/access/calendar-task.mjs', ['access/calendar-task.mjs', 'text/javascript']],
+  ['/access/import-calendar.mjs', ['access/import-calendar.mjs', 'text/javascript']],
   ['/access.css', ['access/access.css', 'text/css']],
   ['/manifest.webmanifest', ['access/manifest.webmanifest','application/manifest+json']],
   ['/icon.svg', ['access/icon.svg','image/svg+xml']],
@@ -33,13 +36,13 @@ const challenge=token=>createHash('sha256').update('claim:'+token).digest('hex')
 function setSession(res, token=''){
   res.setHeader('Set-Cookie', cookie+'='+token+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+(token?90*86400:0));
 }
-async function json(req){
+async function json(req,maxBytes=8192){
   if(req.headers['content-type']?.split(';')[0]!=='application/json')fail(415,'JSON만 사용할 수 있어요.');
   let size=0;
   const chunks=[];
   for await (const bytes of req){
     size+=bytes.length;
-    if(size>8192)fail(413,'요청이 너무 커요.');
+    if(size>maxBytes)fail(413,'요청이 너무 커요.');
     chunks.push(bytes);
   }
   let data;
@@ -143,6 +146,17 @@ export function calendarServer({db,tls,origin,holidays}){
         fail(404,'찾을 수 없어요.');
       }
       if(req.method!=='POST'||req.headers.origin!==origin)fail(403,'요청 출처를 확인할 수 없어요.');
+      if(path===calendarTaskPath){
+        const token=sid(req),owner=token&&access.user(token);
+        if(!owner)fail(401,invalid);
+        if(owner.role!=='owner')fail(403,'소유자만 일정을 가져올 수 있어요.');
+        limit(owner.memberId+path,12);
+        const body=await json(req,maxImportRequestBytes),active=access.user(token);
+        if(!active)fail(401,invalid);
+        const result=events.importCalendarTask(active,body);
+        if(body.action==='save'&&result.added)dispatch(body.visibility==='shared'?null:active.memberId,'events');
+        return reply(200,result);
+      }
       const b=await json(req);
       const token=sid(req),user=token&&access.user(token);
       let result;

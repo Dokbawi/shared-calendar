@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -7,26 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { findOwnerId, sharedImportOwner } from '../../server/access/store.mjs';
 import { Events } from '../../server/events/store.mjs';
 
-function key(parts) {
-  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
-}
-
-// Never accept a source's user ID, share flags, event ID or membership settings.
-export function prepare(input) {
-  if (!Array.isArray(input) || !input.length) throw Error('EMPTY');
-  const seen = new Map();
-  return input.map(({date, title, notes = '', done = false, start = null, end = null}) => {
-    if (typeof date !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(date) ||
-        !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date ||
-        typeof title !== 'string' || !title.trim() || typeof notes !== 'string' ||
-        [title,notes].some(s=>/[\0\uFFFD]/u.test(s)) || typeof done !== 'boolean') throw Error('INVALID');
-    const signature=key(['CalendarTask-v1',date,title,notes,done,start,end]);
-    // Identical lines may be two real entries. Preserve their multiplicity on replay.
-    const ordinal=(seen.get(signature)||0)+1;
-    seen.set(signature,ordinal);
-    return {date,title,notes,done,start,end,sourceKey:key([signature,ordinal])};
-  });
-}
+import {prepare} from '../../server/events/import-source.mjs';
+export {prepare};
 
 function check(db, rows, inserted) {
   const find=db.prepare('SELECT * FROM events WHERE source_key = ?');

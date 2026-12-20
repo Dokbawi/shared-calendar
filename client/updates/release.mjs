@@ -1,6 +1,6 @@
 // Increase this version for each published set of calendar features.
-export const version = '0.3.0'
+export const version = '0.3.1'
 export const changes = [
-  'Windows 바탕화면 앱은 기기 설정에서 새 버전을 확인하고 다시 열 수 있어요.',
-  '자동 업데이트를 켜면 편집과 전송이 끝난 뒤 적용해요.',
+  '기기 설정에서 기존 CalendarTask의 텍스트 내보내기를 가져올 수 있어요.',
+  '이미 가져온 일정은 중복 확인에서 건너뛰고 새 일정의 공개 범위를 선택해요.',
 ]

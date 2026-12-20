@@ -89,6 +89,49 @@ try{
   assert.ok(await friend.locator('[name=title]').isEnabled())
   await friend.locator('#schedule-cancel').click()
   assert.equal(await friend.getByText('나만 보는 시험').count(),0)
+  assert.equal(await friend.getByRole('button',{name:'기존 캘린더와 데이터 동기화'}).count(),0)
+  await owner.evaluate(()=>{
+    const bridge=new EventTarget()
+    bridge.postMessage=request=>{
+      if(request.action==='calendar-export')
+        bridge.dispatchEvent(new MessageEvent('message',{data:{id:request.id,ok:true}}))
+    }
+    window.chrome.webview=bridge
+    window.calendarDesktopVersion='0.5.0'
+  })
+  const uploads=[]
+  owner.on('request',r=>{
+    if(new URL(r.url()).pathname==='/api/import/calendar-task')uploads.push(r.postDataJSON().action)
+  })
+  await owner.getByRole('button',{name:'기존 캘린더와 데이터 동기화'}).click()
+  const modal=owner.getByRole('dialog',{name:'기존 캘린더에서 일정 가져오기'})
+  await modal.getByText('CalendarTask 화면에서 내보내기 → 텍스트 파일 → 항상으로 저장하세요.').waitFor()
+  const file=modal.getByLabel('텍스트 파일')
+  await file.setInputFiles({name:'broken.txt',mimeType:'text/plain',buffer:Buffer.from('broken')})
+  await modal.getByText('CalendarTask에서 내보낸 UTF-8 텍스트 파일을 선택해 주세요.').waitFor()
+  assert.deepEqual(uploads,[])
+  const exportTxt = {name:'sample.txt', mimeType:'text/plain',
+    buffer:Buffer.from('\ufeff[2031-01-02]\r\n'+'-'.repeat(80)+'\r\n1. 가져오기 시험')}
+  await file.setInputFiles(exportTxt)
+  await modal.getByText('파일에서 1건을 읽었어요.').waitFor()
+  assert.deepEqual(uploads,[])
+  await modal.getByRole('button',{name:'서버에서 중복 확인'}).click()
+  await modal.getByText('전체 1건 · 새 일정 1건 · 중복 0건').waitFor()
+  assert.deepEqual(uploads,['preview'])
+  assert.equal(await modal.getByLabel('새 일정 공개 범위').inputValue(),'private')
+  await modal.getByRole('button',{name:'가져오기',exact:true}).click()
+  await modal.getByText('가져온 일정 1건 · 이미 옮긴 일정 0건').waitFor()
+  assert.deepEqual(uploads,['preview','save'])
+  const ownerImports=await owner.evaluate(async()=>(await(await fetch('/api/events')).json()).events)
+  const friendImports=await friend.evaluate(async()=>(await(await fetch('/api/events')).json()).events)
+  assert.equal(ownerImports.find(event=>event.title==='가져오기 시험').visibility,'private')
+  assert.ok(!friendImports.some(event=>event.title==='가져오기 시험'))
+  await file.setInputFiles(exportTxt)
+  await modal.getByRole('button',{name:'서버에서 중복 확인'}).click()
+  await modal.getByText('전체 1건 · 새 일정 0건 · 중복 1건').waitFor()
+  assert.ok(await modal.getByRole('button',{name:'가져오기',exact:true}).isHidden())
+  await modal.getByRole('button',{name:'닫기'}).click()
+  console.log('CalendarTask dialog: bridge, invalid file, explicit upload, private save and duplicate preview OK')
   assert.equal(await anon.locator('.calendar-month-grid').count(),0)
   assert.equal(await anon.evaluate(async()=> (await fetch('/api/events')).status),401)
   const closed=active.waitForEvent('close',{timeout:9000})

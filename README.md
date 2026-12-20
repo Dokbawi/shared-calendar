@@ -22,11 +22,11 @@ Android와 iPhone은 APK나 IPA 없이 홈 화면 웹앱으로 설치합니다. 
 
 ### Windows x64
 
-1. [Windows 설치 ZIP 받기](https://github.com/Dokbawi/shared-calendar/releases/latest/download/SharedCalendar-Windows.zip)를 눌러 내려받고 **모두 압축 풀기**를 선택합니다. Microsoft Edge WebView2 Runtime이 필요합니다.
-2. 새 폴더에서 `Start-Calendar.cmd`를 실행합니다. **달력 주소**에 소유자가 개인 메시지로 보낸 HTTPS 주소만 붙여넣고 **열기**를 누릅니다.
-3. 초대 링크는 달력이 열린 뒤 **기기 연결** 화면에 붙여넣으세요. 실행기는 주소를 저장하지 않으므로 완전히 종료한 뒤 다시 열 때 주소가 필요합니다.
+1. 기존 버전이 열려 있으면 작업 표시줄의 달력 아이콘을 우클릭하고 **종료**하세요. [Windows 설치 프로그램](https://github.com/Dokbawi/shared-calendar/releases/latest/download/SharedCalendar-Windows-Setup.exe)을 실행하세요. Microsoft Edge WebView2 Runtime이 필요합니다.
+2. 처음 열 때 소유자가 개인 메시지로 보낸 HTTPS 달력 주소를 입력하세요. 이후에는 현재 Windows 계정으로 보호해 둔 주소로 자동 연결됩니다. 초대 링크는 **기기 연결** 화면에서만 사용하세요.
+3. 로그인 시 자동 실행은 기본으로 켜져 있습니다. 작업 표시줄의 달력 아이콘을 우클릭해 **Windows 로그인 시 자동 실행**을 바꾸세요. **달력 주소 설정**에서는 다음 실행부터 쓸 주소를 바꾸거나 삭제할 수 있습니다.
 
-기존 설치본을 교체하려면 달력을 완전히 종료하고 새 폴더에서 시작하세요. 같은 Windows 계정에서 같은 주소를 입력하면 기기 연결을 이어 쓸 수 있습니다. 기존 바로가기는 새 폴더의 `Start-Calendar.cmd`를 가리키도록 바꾸세요.
+기존 ZIP 사용자는 설치 프로그램을 한 번 실행하세요. 같은 Windows 계정과 주소를 사용하면 기기 연결을 이어 씁니다. ZIP만 사용하는 경우 주소 설정은 `CalendarStart.exe --settings`로 열 수 있습니다. 주소 삭제와 프로그램 제거 후에도 기존 기기 인증과 웹 데이터가 남을 수 있습니다. PC를 넘겨줄 때는 먼저 기기 연결을 해제하세요.
 
 ### 기기 연결
 
@@ -54,7 +54,7 @@ Windows 바탕화면 앱에서 창 크기와 투명도를 조절할 수 있습�
 
 ## Windows 프로그램 배포
 
-Windows x64 버전 0.4.0부터 실행기와 바탕화면 창은 Rust로 실행한다. 기존 모바일 웹앱과 같은 WebView2 달력을 표시한다. 새 설치본에는 Rust 실행 파일, x64 WebView2 로더, 주소 입력용 CalendarStart.exe, 시작 스크립트와 안내문이 들어간다. 0.3.0을 통해 갱신한 PC는 기존 .NET 실행기가 이전 형식의 서명과 동반 파일을 확인하고 Rust 창을 연다. 기존 설치 경로는 복구용으로 유지한다.
+Windows x64 버전 0.4.0부터 실행기와 바탕화면 창은 Rust로 실행한다. 기존 모바일 웹앱과 같은 WebView2 달력을 표시한다. ZIP에는 Rust 실행 파일, x64 WebView2 로더, 주소 입력용 CalendarStart.exe, 시작 스크립트와 안내문이 들어간다. 0.3.0을 통해 갱신한 PC는 기존 .NET 실행기가 이전 형식의 서명과 동반 파일을 확인하고 Rust 창을 연다. 기존 설치 경로는 복구용으로 유지한다.
 
 빌드에는 Rust stable `x86_64-pc-windows-gnu`, MinGW-w64의 gcc와 windres, Python 3.13, 서명 도구와 0.3 호환 파일용 .NET 10 SDK가 필요하다. 버전은 `client/windows/Cargo.toml`과 Cargo.lock에서 함께 관리한다. 아래 명령은 저장소 루트에서 실행한다. 표준 Rust 설치를 쓰면 rustup으로 GNU 도구 체인을 선택한다. 프로젝트에만 도구를 설치했다면 해당 셸에서 CARGO_HOME과 RUSTUP_HOME, 실행 경로를 먼저 지정한다. `dist/rust-sdk`로 격리한 환경의 예를 든다.
 
@@ -71,7 +71,7 @@ $env:Path = "$env:CARGO_HOME/bin;$mingwBin;$env:Path"
 ```powershell
 py -3.13 -B tests/windows/installer.py
 cargo test --locked --release --manifest-path client/windows/Cargo.toml
-dotnet run --file tools/windows/release.cs -- test https://calendar.invalid 0.4.0 --rust
+dotnet run --file tools/windows/release.cs -- test https://calendar.invalid 0.5.0 --rust
 $testExe = Read-Host '방금 만든 test 폴더의 windows/SharedCalendar.Desktop.exe 경로'
 py -3.13 -B tests/windows/controls.py $testExe
 # 창 복귀 시험은 미리보기 창을 잠시 앞으로 가져온다.
@@ -90,12 +90,19 @@ dotnet run --file tools/windows/release.cs -- init $origin
 발행할 때마다 같은 계정과 주소에서 Windows 버전을 올린다. 각 명령이 성공했는지 확인하고 다음 명령으로 넘어간다.
 
 ```powershell
-$version = '0.4.0'
+$version = '0.5.0'
 dotnet run --file tools/windows/release.cs -- build $origin $version --rust
 npm.cmd run cf:check
 npm.cmd run cf:test
 $entry = "dist/windows-$version/worker.mjs"
 .\node_modules\.bin\wrangler.cmd deploy $entry --dry-run --var "CALENDAR_ORIGIN:$origin"
+```
+
+Windows 설치 프로그램을 만들 때는 앞의 빌드를 마친 후 NSIS 3.13 환경에서 다음 명령을 실행한다. `tests/windows/setup.py`는 별도 이름으로 현재 사용자에 설치·재설치한 후 제거를 검사한다.
+
+```powershell
+makensis.exe /INPUTCHARSET UTF8 "/DRELEASE=$PWD\dist\windows-$version" "/DVERSION=$version" tools/windows/setup.nsi
+py -3.13 -B tests/windows/setup.py "dist/windows-$version"
 ```
 
 `dist/windows-<버전>/install/SharedCalendar-Windows.zip`에 최초 설치용 파일이 들어 있다. 배포 전 압축을 풀어 운영 주소나 키가 포함되지 않았는지 확인한다. 최초 설치는 위 GitHub 릴리즈나 승인된 서버에서 받는다. 이후 앱은 설치본에 고정된 공개 키로 새 배포 목록의 서명을 확인한다. Cloudflare 배포에서는 설치 ZIP과 업데이트 자료를 Worker 내부 모듈로 묶고 공개 웹 폴더나 서비스 워커 캐시에 넣지 않는다.
@@ -104,7 +111,7 @@ $entry = "dist/windows-$version/worker.mjs"
 
 ## Windows 월간 달력
 
-0.4.0 새 설치본은 Windows x64와 WebView2 Runtime을 사용한다. .NET Desktop Runtime은 구버전 실행기를 사용할 때만 필요하다. 새 PC에서 `Start-Calendar.cmd`를 열고 주소를 입력한 뒤 승인받는다. 같은 Windows 계정과 서버 주소에서 기존 설치본을 교체하면 달력의 WebView2 프로필과 `window.json`을 이어 쓴다. 새 앱은 처음 설치한 폴더의 기본 실행기를 유지하고 업데이트를 사용자별 폴더에서 검증한다. 오류가 나면 직전 정상 버전으로 돌아간다.
+0.5.0 새 설치본은 Windows x64와 WebView2 Runtime을 사용한다. .NET Desktop Runtime은 구버전 실행기를 사용할 때만 필요하다. 새 PC에서 설치 프로그램을 실행하고 주소를 입력한 뒤 승인받는다. 같은 Windows 계정과 서버 주소에서 기존 설치본을 교체하면 달력의 WebView2 프로필과 `window.json`을 이어 쓴다. 새 앱은 처음 설치한 폴더의 기본 실행기를 유지하고 업데이트를 사용자별 폴더에서 검증한다. 오류가 나면 직전 정상 버전으로 돌아간다.
 
 - 제작용 windows 폴더에서 `CALENDAR_ORIGIN`이 없으면 번들한 www 폴더의 예시 일정으로 시작한다. 설치 ZIP에는 예시 자료가 포함되지 않는다. 미리보기에서 바꾼 예시 일정은 앱을 종료하면 사라진다. 창의 위치·크기·불투명도는 다음 실행에 유지된다.
 - 실제 공유 달력은 아래 서버를 준비하고 Windows 앱을 시작할 때 같은 HTTPS 주소를 `CALENDAR_ORIGIN`에 지정한다. 이미 실행 중이면 알림 영역에서 앱을 종료한 뒤 다시 연다. 초대 링크를 기기 연결 화면에 붙여넣어 승인받는다.
@@ -157,7 +164,15 @@ node server/access/main.mjs
 
 개인 일정은 작성자만 조회·수정·삭제할 수 있다. 공유 일정은 두 사람 모두 편집할 수 있다. 작성자만 공개 범위를 바꿀 수 있다. 새 일정은 공개 범위를 생략하면 공유로 저장한다. 나만 보려면 ‘개인 · 나만’을 선택한다. 기존 일정을 수정할 때 범위를 생략하면 저장된 값을 유지한다. CalendarTask에서 가져온 일정은 항상 개인으로 저장한다. 공유를 해제해도 상대가 이미 받은 사본이나 알림까지 회수할 수는 없다.
 
-### CalendarTask의 Windows 텍스트 내보내기
+### CalendarTask 일정 가져오기
+
+소유자가 **기기 설정 → 기존 캘린더와 데이터 동기화**를 누르면 Windows에서 실행 중인 CalendarTask 창으로 전환을 시도한다. 전환되지 않으면 직접 연다.
+
+1. CalendarTask에서 **내보내기 → 텍스트 파일 → 항상**으로 저장하고 달력으로 돌아와 파일을 고른다. 한 번에 UTF-8 텍스트 256 KiB, 일정 1,500건까지 가능하다.
+2. **서버에서 중복 확인**을 누르면 내보낸 내용이 연결된 서버로 전송된다. 추가·중복 건수를 확인한다.
+3. 개인 또는 공유를 선택하고 **가져오기**를 누른다. 기본값은 개인이다. 가져오기는 단방향이다. 같은 항목을 다시 가져와도 기존 편집과 삭제는 유지된다. 원본 날짜나 내용이 바뀌면 새 일정으로 추가될 수 있다.
+
+### CalendarTask의 Windows 텍스트 내보내기 (로컬 서버 명령행)
 
 CalendarTask에서 내보내기 → 텍스트 파일 → 원하는 기간을 선택한다. 내보내기 파일에는 일정 원문이 평문으로 들어 있다. 개인 PC의 사용자 전용 폴더에 두고 프로젝트나 동기화 폴더에는 넣지 않는다. 새 달력의 데이터 디렉터리는 서버와 같은 CALENDAR_DATA 또는 사용자 홈의 .shared-calendar다. 설치 전 가져온 자료는 서버를 비공개로 설정한 소유자에게 귀속된다. 첫 소유자 설정은 본인만 실행한다. 실제 사용 중인 DB는 가져오기 전 서버를 중지하고 개인 백업을 만든다.
 

@@ -30,16 +30,16 @@ window.onunhandledrejection=e=>note('error-'+e.reason)
 const release = await (await fetch('/release.json')).json()
 const current = window.calendarDesktopVersion
 await note('version-'+current)
-if(current === '0.4.0'){
+if(current === '0.5.0'){
   const check = await send('check', release)
   if(check.ok && check.version===null && localStorage.getItem('fixture')==='old') await note('complete')
-} else if(current==='0.3.0'||current==='0.3.9'){
+} else if(current==='0.3.0'||current==='0.4.0'){
   localStorage.setItem('fixture','old')
   const invalid = {...release,signature:(release.signature[0]==='b'?'a':'b')+release.signature.slice(1)}
   const denied = await send('check',invalid)
   const check = await send('check',release)
   if(check.blocked) note('recovered')
-  if(!denied.ok && check.ok && check.version==='0.4.0'){
+  if(!denied.ok && check.ok && check.version==='0.5.0'){
     const bytes = new Uint8Array(await (await fetch('/update.bin')).arrayBuffer())
     let text=''
     for(let i=0; i<bytes.length; i+=16384) text+=String.fromCharCode(...bytes.subarray(i,i+16384))
@@ -96,7 +96,7 @@ def test(work):
     # Simulate one crash immediately after readiness. The previous signed host must
     # return, flag this version for manual retry and preserve the profile.
     change(native/"src/main.rs", "SetEvent(event.0);", '''SetEvent(event.0);
-        if VERSION=="0.4.0" && std::env::var_os("CRASH_ONCE").is_some()
+        if VERSION=="0.5.0" && std::env::var_os("CRASH_ONCE").is_some()
             && std::fs::File::create_new(options.data.join("simulated-crash")).is_ok(){
             std::process::exit(7);
         }''')
@@ -122,22 +122,22 @@ def test(work):
         subprocess.run(args, cwd=work, check=True, timeout=240, **opts)
 
     run("dotnet", "run", "--file", "tools/windows/release.cs", "--", "test",
-        "https://calendar.invalid", "0.4.0", "--rust")
+        "https://calendar.invalid", "0.5.0", "--rust")
     target, = (work/"dist").glob("test-*")
     for name in ("release.json","update.bin"):
         shutil.copyfile(target/name, site/name)
     key=(target/"test-public-key.txt").read_text()
     run("dotnet","publish",project,"-c","Release","-o","dotnet","-p:Version=0.3.0",
         "-p:DesktopUpdatePublicKey="+key)
-    change(native/"Cargo.toml",'version = "0.4.0"', 'version = "0.3.9"')
-    change(native/"Cargo.lock",'name = "shared-calendar"\nversion = "0.4.0"',
-           'name = "shared-calendar"\nversion = "0.3.9"')
+    change(native/"Cargo.toml",'version = "0.5.0"', 'version = "0.4.0"')
+    change(native/"Cargo.lock",'name = "shared-calendar"\nversion = "0.5.0"',
+           'name = "shared-calendar"\nversion = "0.4.0"')
     run("cargo","build","--release","--locked","--manifest-path",native/"Cargo.toml",
         env=dict(os.environ,CALENDAR_UPDATE_PUBLIC_KEY=key))
     (work/"rust").mkdir()
     shutil.copyfile(Path(os.environ["CARGO_TARGET_DIR"])/"release/shared-calendar.exe",work/"rust"/EXE)
     shutil.copytree(target/"windows/runtimes",work/"rust/runtimes")
-    for mode, version in [("dotnet","0.3.0"),("rust","0.3.9")]:
+    for mode, version in [("dotnet","0.3.0"),("rust","0.4.0")]:
         profile = work/(mode+"-profile")
         trace = profile/"trace"
         profile.mkdir()
@@ -169,7 +169,7 @@ def test(work):
         trace.write_text("")
         launch()
         assert "/complete" in trace.read_text() and "/version-"+version not in trace.read_text()
-        print(mode,"-> 0.4.0: signature, truncation rejection, profile and relaunch OK")
+        print(mode,"-> 0.5.0: signature, truncation rejection, profile and relaunch OK")
 
     # A directory in place of the active record prevents the actual atomic replace.
     # Keep the candidate alive until the launcher stops it. Don't retry on fallback.
@@ -186,12 +186,12 @@ def test(work):
     (site/"preview/index.html").write_text(page, encoding="utf-8")
     launch()
     lines = trace.read_text().splitlines()
-    assert lines.count("/version-0.3.9")==2 and lines.index("/trial-open") < lines.index("/old-closed")
+    assert lines.count("/version-0.4.0")==2 and lines.index("/trial-open") < lines.index("/old-closed")
     assert blocked.is_dir() and not (blocked.parent/"pending.txt").exists()
     trace.write_text("")
     launch()
     lines = trace.read_text().splitlines()
-    assert "/old-closed" in lines and "/version-0.4.0" not in lines
+    assert "/old-closed" in lines and "/version-0.5.0" not in lines
     print("Failed active.json commit: previous version restored and retained on relaunch")
 
 

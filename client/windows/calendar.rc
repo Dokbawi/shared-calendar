@@ -22,16 +22,17 @@ BEGIN
   END
 END
 
-101 DIALOGEX 0, 0, 260, 114
+101 DIALOGEX 0, 0, 260, 125
 STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "둘이 쓰는 달력 · 주소 입력"
 FONT 9, "Malgun Gothic"
 BEGIN
     LTEXT "소유자가 개인 메시지로 보낸 HTTPS 달력 주소를 입력하세요.", -1, 12, 12, 236, 12
-    LTEXT "초대 링크는 달력이 열린 뒤 기기 연결 화면에 입력하세요.", -1, 12, 26, 236, 12
+    LTEXT "주소는 Windows 계정으로 보호해 다음 실행에 사용합니다.", 1004, 12, 26, 236, 12
     LTEXT "달력 주소", -1, 12, 44, 236, 12
     EDITTEXT 1001, 12, 57, 236, 16, ES_AUTOHSCROLL | ES_PASSWORD | WS_TABSTOP
-    LTEXT "", 1002, 12, 77, 236, 12
-    DEFPUSHBUTTON "열기", IDOK, 139, 94, 52, 14
-    PUSHBUTTON "취소", IDCANCEL, 196, 94, 52, 14
+    LTEXT "", 1002, 12, 77, 236, 23
+    PUSHBUTTON "저장 주소 삭제", 1003, 12, 102, 76, 14, NOT WS_VISIBLE
+    DEFPUSHBUTTON "저장하고 열기", IDOK, 117, 102, 74, 14
+    PUSHBUTTON "취소", IDCANCEL, 196, 102, 52, 14
 END

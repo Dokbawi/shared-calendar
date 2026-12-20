@@ -43,6 +43,8 @@ const EDIT_MENU: i32 = 201;
 const LOCK_MENU: i32 = 202;
 const VISIBILITY_MENU: i32 = 203;
 const EXIT_MENU: i32 = 204;
+const STARTUP_MENU: i32 = 205;
+const ADDRESS_MENU: i32 = 206;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -373,6 +375,23 @@ impl Window {
                 },
             );
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            let startup = crate::startup::Startup::installed();
+            if let Some(app) = &startup {
+                let checked = app.enabled().unwrap_or(false);
+                AppendMenuW(
+                    menu,
+                    MF_STRING | if checked { MF_CHECKED } else { 0 },
+                    STARTUP_MENU as usize,
+                    w!("Windows 로그인 시 자동 실행"),
+                );
+                AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    ADDRESS_MENU as usize,
+                    w!("달력 주소 설정…"),
+                );
+                AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            }
             AppendMenuW(menu, MF_STRING, EXIT_MENU as usize, w!("종료"));
             let previous = GetForegroundWindow();
             SetForegroundWindow(hwnd);
@@ -392,6 +411,18 @@ impl Window {
                 LOCK_MENU => self.set_click_through(!locked),
                 VISIBILITY_MENU if self.visible() => self.hide(),
                 VISIBILITY_MENU => self.show_from_tray(),
+                STARTUP_MENU | ADDRESS_MENU => {
+                    if let Some(app) = startup {
+                        let result = if choice == STARTUP_MENU {
+                            app.toggle()
+                        } else {
+                            app.settings()
+                        };
+                        if result.is_err() {
+                            MessageBoxW(hwnd, w!("설정을 변경하지 못했습니다. 설치 상태와 Windows 시작 앱 설정을 확인하세요."), TITLE, MB_ICONWARNING);
+                        }
+                    }
+                }
                 EXIT_MENU => self.close(),
                 _ => {}
             }
