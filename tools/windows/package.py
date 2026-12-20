@@ -82,8 +82,8 @@ def make_package(dist, origin, *, update=False, rust=False):
     source = check_path(dist / "windows")
     output = check_path(dist / "install")
     package = check_path(output / "SharedCalendar-Windows.zip")
-    files = ("SharedCalendar.Desktop.exe", "runtimes/win-x64/native/WebView2Loader.dll",
-             "CalendarStart.exe") if rust else APP_FILES
+    runtime = ("SharedCalendar.Desktop.exe", "runtimes/win-x64/native/WebView2Loader.dll") if rust else APP_FILES
+    files = (*runtime, "CalendarStart.exe")
     for name in set(files).union(APP_FILES if update else ()):
         path = source / name
         for parent in path.parents:
@@ -94,13 +94,7 @@ def make_package(dist, origin, *, update=False, rust=False):
             raise ValueError(f"Build output is missing: {name}")
 
     launcher = '@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "CALENDAR_ORIGIN="\r\n'
-    if rust:
-        launcher += 'start "" "%~dp0CalendarStart.exe"\r\n'
-    else:
-        # Legacy .NET builds read into the environment, never expand user input in a command.
-        launcher += ('set /p "CALENDAR_ORIGIN=HTTPS calendar address: "\r\n'
-                     'if not defined CALENDAR_ORIGIN exit /b 1\r\n'
-                     'start "" "%~dp0SharedCalendar.Desktop.exe"\r\n')
+    launcher += 'start "" "%~dp0CalendarStart.exe"\r\n'
     output.mkdir(exist_ok=True)
     with NamedTemporaryFile(dir=output, prefix=".package-", suffix=".tmp", delete=False) as temporary:
         temporary_path = Path(temporary.name)

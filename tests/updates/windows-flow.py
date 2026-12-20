@@ -83,6 +83,7 @@ def replace(path, old, new):
 def smoke(scratch):
     app = scratch / "client/desktop"
     app.mkdir(parents=True)
+    shutil.copytree(root / "client/windows", scratch / "client/windows", ignore=shutil.ignore_patterns("target"))
     for pattern in ("*.cs", "*.csproj", "calendar.ico"):
         for f in (root / "client/desktop").glob(pattern):
             shutil.copyfile(f, app / f.name)

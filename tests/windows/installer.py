@@ -15,6 +15,7 @@ def check(root):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"fixture")
 
+    launchers = []
     for native in (False, True):
         contents = []
         for origin in ("https://alpha.invalid", "https://beta.invalid:443"):
@@ -23,9 +24,10 @@ def check(root):
                 contents.append({name: z.read(name) for name in z.namelist()})
         assert contents[0] == contents[1]
         assert b".invalid" not in b"".join(contents[0].values())
-        if native:
-            assert b"CalendarStart.exe" in contents[0]["Start-Calendar.cmd"]
-            assert "CalendarStart.exe" in contents[0]
+        assert b"CalendarStart.exe" in contents[0]["Start-Calendar.cmd"]
+        assert "CalendarStart.exe" in contents[0]
+        launchers.append(contents[0]["Start-Calendar.cmd"])
+    assert launchers[0] == launchers[1]
 
     clean = path.read_bytes()
     for encoding in ("ascii", "utf-16le", "utf-16be"):

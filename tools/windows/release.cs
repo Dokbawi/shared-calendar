@@ -49,21 +49,22 @@ var assembly = Path.Combine(windows, "SharedCalendar.Desktop.dll");
 if (AssemblyName.GetAssemblyName(assembly).Version?.ToString(3) != version.ToString() ||
     File.ReadAllBytes(assembly).AsSpan().IndexOf(Encoding.ASCII.GetBytes(pin)) < 0)
     throw new InvalidDataException("Version or trust pin missing from the build.");
+var target = Path.GetFullPath(Environment.GetEnvironmentVariable("CARGO_TARGET_DIR")
+    ?? Path.Combine(dist, "rust-build"));
+Environment.SetEnvironmentVariable("CALENDAR_UPDATE_PUBLIC_KEY", pin);
+string[] binaries = rust ? ["--bins"] : ["--bin", "CalendarStart"];
+Run("cargo", ["build", "--locked", "--release", "--manifest-path", "client/windows/Cargo.toml",
+    "--target-dir", target, ..binaries]);
+File.Copy(Path.Combine(target, "release", "CalendarStart.exe"), Path.Combine(windows, "CalendarStart.exe"));
 if (rust)
 {
     // 0.3 launchers still validate the companion assembly's version and the nine entry names.
     // The new app runs without the managed runtime. Only its public update key reaches cargo.
-    var target = Path.GetFullPath(Environment.GetEnvironmentVariable("CARGO_TARGET_DIR")
-        ?? Path.Combine(dist, "rust-build"));
-    Environment.SetEnvironmentVariable("CALENDAR_UPDATE_PUBLIC_KEY", pin);
-    Run("cargo", "build", "--locked", "--release", "--manifest-path", "client/windows/Cargo.toml",
-        "--target-dir", target);
     var native = Path.Combine(target, "release", "shared-calendar.exe");
     if (FileVersionInfo.GetVersionInfo(native).FileVersion != version.ToString() ||
         File.ReadAllBytes(native).AsSpan().IndexOf(Encoding.ASCII.GetBytes(pin)) < 0)
         throw new InvalidDataException("Rust build version or trust pin mismatch.");
     File.Copy(native, Path.Combine(windows, "SharedCalendar.Desktop.exe"), true);
-    File.Copy(Path.Combine(target, "release", "CalendarStart.exe"), Path.Combine(windows, "CalendarStart.exe"));
 }
 Run("py", "-3.13", "-B", "tools/windows/package.py", "--origin", args[1], "--release", output,
     "--runtime", rust ? "rust" : "dotnet");
