@@ -23,7 +23,10 @@ README = """둘이 쓰는 달력 Windows 실행 안내
 
 1. ZIP 파일을 우클릭해서 ‘모두 압축 풀기’를 선택하세요.
 2. 압축을 푼 폴더에서 Start-Calendar.cmd를 두 번 클릭하세요.
-3. 처음 사용하는 PC라면 초대 링크를 넣고 소유자의 기기 승인을 받으세요.
+3. 소유자가 따로 보낸 HTTPS 달력 주소만 입력하세요. 초대 링크는 여기에 넣지 마세요.
+4. 처음 연결하는 기기라면 달력이 열린 뒤 초대 링크를 넣고 승인을 받으세요.
+
+실행기는 주소를 저장하지 않습니다. 완전히 종료한 뒤 다시 열 때 주소가 필요합니다.
 
 자주 쓰려면 Start-Calendar.cmd의 바로가기를 바탕 화면에 만드세요.
 폴더 안의 실행 파일과 DLL은 같은 위치에 두세요.
@@ -43,7 +46,7 @@ README = """둘이 쓰는 달력 Windows 실행 안내
 
 
 def validate_origin(value):
-    # Restrict the URL characters so it can be written safely inside the batch assignment.
+    # The build origin is used only to check the archive for accidental disclosure.
     label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
     pattern = rf"https://{label}(?:\.{label})*(?::[0-9]{{1,5}})?/?"
     error = "Use an HTTPS calendar origin with no path, query, credentials, or fragment."
@@ -64,12 +67,24 @@ def check_path(path):
     return path
 
 
+def check_archive(path, origin):
+    host = urlsplit(validate_origin(origin)).hostname
+    needles = [host.encode(enc) for enc in ("ascii", "utf-16le", "utf-16be")]
+    with ZipFile(path) as archive:
+        for entry in archive.infolist():
+            data = archive.read(entry).lower()
+            if host in entry.filename.lower() or any(token in data for token in needles):
+                raise ValueError("Build host found in package. Distribution stopped.")
+
+
 def make_package(dist, origin, *, update=False, rust=False):
     check_path(dist)
     source = check_path(dist / "windows")
     output = check_path(dist / "install")
     package = check_path(output / "SharedCalendar-Windows.zip")
-    for name in APP_FILES:
+    files = ("SharedCalendar.Desktop.exe", "runtimes/win-x64/native/WebView2Loader.dll",
+             "CalendarStart.exe") if rust else APP_FILES
+    for name in set(files).union(APP_FILES if update else ()):
         path = source / name
         for parent in path.parents:
             if parent == source:
@@ -78,12 +93,14 @@ def make_package(dist, origin, *, update=False, rust=False):
         if not check_path(path).is_file():
             raise ValueError(f"Build output is missing: {name}")
 
-    launcher = (
-        "@echo off\r\n"
-        "setlocal EnableExtensions DisableDelayedExpansion\r\n"
-        f'set "CALENDAR_ORIGIN={origin}"\r\n'
-        'start "" "%~dp0SharedCalendar.Desktop.exe"\r\n'
-    )
+    launcher = '@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "CALENDAR_ORIGIN="\r\n'
+    if rust:
+        launcher += 'start "" "%~dp0CalendarStart.exe"\r\n'
+    else:
+        # Legacy .NET builds read into the environment, never expand user input in a command.
+        launcher += ('set /p "CALENDAR_ORIGIN=HTTPS calendar address: "\r\n'
+                     'if not defined CALENDAR_ORIGIN exit /b 1\r\n'
+                     'start "" "%~dp0SharedCalendar.Desktop.exe"\r\n')
     output.mkdir(exist_ok=True)
     with NamedTemporaryFile(dir=output, prefix=".package-", suffix=".tmp", delete=False) as temporary:
         temporary_path = Path(temporary.name)
@@ -93,7 +110,7 @@ def make_package(dist, origin, *, update=False, rust=False):
                 with ZipFile(dist / "update.bin", "x", ZIP_DEFLATED) as archive:
                     for name in APP_FILES:
                         archive.write(source / name, name)
-            files = ("SharedCalendar.Desktop.exe", "runtimes/win-x64/native/WebView2Loader.dll") if rust else APP_FILES
+                check_archive(dist / "update.bin", origin)
             instructions = README
             if rust:
                 instructions = README[:README.index("- .NET Desktop")] + README[README.index("- Microsoft Edge"):]
@@ -104,6 +121,7 @@ def make_package(dist, origin, *, update=False, rust=False):
                 archive.writestr("Start-Calendar.cmd", launcher.encode("ascii"))
                 archive.writestr("README.txt", instructions.replace("\n", "\r\n").encode("utf-8-sig"))
             temporary.close()
+            check_archive(temporary_path, origin)
             os.replace(temporary_path, package)
         finally:
             temporary.close()

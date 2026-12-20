@@ -22,7 +22,11 @@ Android와 iPhone은 APK나 IPA 없이 홈 화면 웹앱으로 설치합니다. 
 
 ### Windows x64
 
-[Windows 설치 ZIP 받기](https://github.com/Dokbawi/shared-calendar/releases/latest/download/SharedCalendar-Windows.zip) → **모두 압축 풀기** → `Start-Calendar.cmd` 실행. Microsoft Edge WebView2 Runtime이 필요합니다.
+1. [Windows 설치 ZIP 받기](https://github.com/Dokbawi/shared-calendar/releases/latest/download/SharedCalendar-Windows.zip)를 눌러 내려받고 **모두 압축 풀기**를 선택합니다. Microsoft Edge WebView2 Runtime이 필요합니다.
+2. 새 폴더에서 `Start-Calendar.cmd`를 실행합니다. **달력 주소**에 소유자가 개인 메시지로 보낸 HTTPS 주소만 붙여넣고 **열기**를 누릅니다.
+3. 초대 링크는 달력이 열린 뒤 **기기 연결** 화면에 붙여넣으세요. 실행기는 주소를 저장하지 않으므로 완전히 종료한 뒤 다시 열 때 주소가 필요합니다.
+
+기존 설치본을 교체하려면 달력을 완전히 종료하고 새 폴더에서 시작하세요. 같은 Windows 계정에서 같은 주소를 입력하면 기기 연결을 이어 쓸 수 있습니다. 기존 바로가기는 새 폴더의 `Start-Calendar.cmd`를 가리키도록 바꾸세요.
 
 ### 기기 연결
 
@@ -32,7 +36,7 @@ Android와 iPhone은 APK나 IPA 없이 홈 화면 웹앱으로 설치합니다. 
 
 초대는 10분 동안 한 번만 유효합니다. 새 기기마다 따로 요청하세요. 달력 주소, 초대 링크, 확인 숫자, 복구 코드는 공개 게시판에 남기지 마세요.
 
-설치 ZIP에는 연결할 서버 주소가 들어 있습니다. 달력 소유자의 승인 후에만 일정에 접근할 수 있습니다. 별도 달력을 운영하려면 아래 서버 설치 및 빌드 절차를 이용하세요.
+설치 ZIP에는 달력 주소가 포함되지 않습니다. 달력 소유자의 승인 후에만 일정에 접근할 수 있습니다. 별도 달력을 운영하려면 아래 서버 설치 및 빌드 절차를 이용하세요.
 
 ## 지원 범위
 
@@ -50,7 +54,7 @@ Windows 바탕화면 앱에서 창 크기와 투명도를 조절할 수 있습�
 
 ## Windows 프로그램 배포
 
-Windows x64 버전 0.4.0부터 실행기와 바탕화면 창은 Rust로 실행한다. 기존 모바일 웹앱과 같은 WebView2 달력을 표시한다. 새 설치본에는 Rust 실행 파일, x64 WebView2 로더, 서버 주소를 설정하는 실행 스크립트와 안내문만 들어간다. 0.3.0을 통해 갱신한 PC는 기존 .NET 실행기가 이전 형식의 서명과 동반 파일을 확인하고 Rust 창을 연다. 기존 설치 경로는 복구용으로 유지한다.
+Windows x64 버전 0.4.0부터 실행기와 바탕화면 창은 Rust로 실행한다. 기존 모바일 웹앱과 같은 WebView2 달력을 표시한다. 새 설치본에는 Rust 실행 파일, x64 WebView2 로더, 주소 입력용 CalendarStart.exe, 시작 스크립트와 안내문이 들어간다. 0.3.0을 통해 갱신한 PC는 기존 .NET 실행기가 이전 형식의 서명과 동반 파일을 확인하고 Rust 창을 연다. 기존 설치 경로는 복구용으로 유지한다.
 
 빌드에는 Rust stable `x86_64-pc-windows-gnu`, MinGW-w64의 gcc와 windres, Python 3.13, 서명 도구와 0.3 호환 파일용 .NET 10 SDK가 필요하다. 버전은 `client/windows/Cargo.toml`과 Cargo.lock에서 함께 관리한다. 아래 명령은 저장소 루트에서 실행한다. 표준 Rust 설치를 쓰면 rustup으로 GNU 도구 체인을 선택한다. 프로젝트에만 도구를 설치했다면 해당 셸에서 CARGO_HOME과 RUSTUP_HOME, 실행 경로를 먼저 지정한다. `dist/rust-sdk`로 격리한 환경의 예를 든다.
 
@@ -65,6 +69,7 @@ $env:Path = "$env:CARGO_HOME/bin;$mingwBin;$env:Path"
 시험용 앱은 가상 주소와 일회성 시험 키를 사용한다. `tests/windows`의 Python 검사에는 psutil, comtypes가 필요하다. 창 시험에는 test 빌드가 출력한 폴더의 `windows/SharedCalendar.Desktop.exe`를 지정한다. 비교 시에는 운영 프로필과 분리된 동일한 미리보기 창을 순서대로 연다.
 
 ```powershell
+py -3.13 -B tests/windows/installer.py
 cargo test --locked --release --manifest-path client/windows/Cargo.toml
 dotnet run --file tools/windows/release.cs -- test https://calendar.invalid 0.4.0 --rust
 $testExe = Read-Host '방금 만든 test 폴더의 windows/SharedCalendar.Desktop.exe 경로'
@@ -93,13 +98,13 @@ $entry = "dist/windows-$version/worker.mjs"
 .\node_modules\.bin\wrangler.cmd deploy $entry --dry-run --var "CALENDAR_ORIGIN:$origin"
 ```
 
-`dist/windows-<버전>/install/SharedCalendar-Windows.zip`에 최초 설치용 파일과 서버 주소가 들어 있다. 최초 설치는 위 GitHub 릴리즈나 승인된 서버에서 받는다. 이후 앱은 설치본에 고정된 공개 키로 새 배포 목록의 서명을 확인한다. Cloudflare 배포에서는 설치 ZIP과 업데이트 자료를 Worker 내부 모듈로 묶고 공개 웹 폴더나 서비스 워커 캐시에 넣지 않는다.
+`dist/windows-<버전>/install/SharedCalendar-Windows.zip`에 최초 설치용 파일이 들어 있다. 배포 전 압축을 풀어 운영 주소나 키가 포함되지 않았는지 확인한다. 최초 설치는 위 GitHub 릴리즈나 승인된 서버에서 받는다. 이후 앱은 설치본에 고정된 공개 키로 새 배포 목록의 서명을 확인한다. Cloudflare 배포에서는 설치 ZIP과 업데이트 자료를 Worker 내부 모듈로 묶고 공개 웹 폴더나 서비스 워커 캐시에 넣지 않는다.
 
 현재 서버를 갱신할 때는 아래 Cloudflare 절차에서 대상 이름을 확인하고 실제 발행 명령에 `deploy $entry --name $name --var "CALENDAR_ORIGIN:$origin"`을 사용한다. 웹만 변경해도 마지막 Windows 버전의 진입 파일을 지정한다. 생략하면 서버에서 설치와 업데이트 파일 제공이 중단된다. 미승인 세션의 `/api/desktop/release`, `/api/desktop/install`, `/api/desktop/package` 응답이 401인지 확인한다.
 
 ## Windows 월간 달력
 
-0.4.0 새 설치본은 Windows x64와 WebView2 Runtime을 사용한다. .NET Desktop Runtime은 구버전 실행기를 사용할 때만 필요하다. 새 PC에서 `Start-Calendar.cmd`를 열고 승인받는다. 같은 Windows 계정과 서버 주소에서 기존 설치본을 교체하면 달력의 WebView2 프로필과 `window.json`을 이어 쓴다. 새 앱은 처음 설치한 폴더의 기본 실행기를 유지하고 업데이트를 사용자별 폴더에서 검증한다. 오류가 나면 직전 정상 버전으로 돌아간다.
+0.4.0 새 설치본은 Windows x64와 WebView2 Runtime을 사용한다. .NET Desktop Runtime은 구버전 실행기를 사용할 때만 필요하다. 새 PC에서 `Start-Calendar.cmd`를 열고 주소를 입력한 뒤 승인받는다. 같은 Windows 계정과 서버 주소에서 기존 설치본을 교체하면 달력의 WebView2 프로필과 `window.json`을 이어 쓴다. 새 앱은 처음 설치한 폴더의 기본 실행기를 유지하고 업데이트를 사용자별 폴더에서 검증한다. 오류가 나면 직전 정상 버전으로 돌아간다.
 
 - 제작용 windows 폴더에서 `CALENDAR_ORIGIN`이 없으면 번들한 www 폴더의 예시 일정으로 시작한다. 설치 ZIP에는 예시 자료가 포함되지 않는다. 미리보기에서 바꾼 예시 일정은 앱을 종료하면 사라진다. 창의 위치·크기·불투명도는 다음 실행에 유지된다.
 - 실제 공유 달력은 아래 서버를 준비하고 Windows 앱을 시작할 때 같은 HTTPS 주소를 `CALENDAR_ORIGIN`에 지정한다. 이미 실행 중이면 알림 영역에서 앱을 종료한 뒤 다시 연다. 초대 링크를 기기 연결 화면에 붙여넣어 승인받는다.
@@ -204,7 +209,7 @@ if ($LASTEXITCODE -eq 0) {
 
 소유자가 직접 비공개 터미널에서 `node tools/cloudflare/owner.mjs $origin "표시 이름"`을 실행한다. 화면의 해시를 본인 Worker의 임시 Secret `BOOTSTRAP_HASH`로 저장하고 안내에 따라 주소를 다시 입력한다. 원본 키는 명령행·주소·설정 파일에 쓰지 않는다. 소유자 링크로 첫 기기를 등록하고 복구 코드는 비밀번호 관리자에 보관한다. 임시 Secret을 제거하고 터미널 기록을 공유하지 않는다. 공휴일 API를 쓰는 경우 별도 Secret `KASI_SERVICE_KEY`를 사용한다.
 
-휴대폰에는 **달력 주소 복사**로 얻은 주소를 개인 메시지로 보낸다. 친구가 홈 화면에서 달력을 열면 **기기 초대**에서 10분짜리 일회용 초대 링크를 만들어 따로 보낸다. 별도 통화 등으로 6자리 숫자를 대조한 뒤 소유자가 승인한다. 새 기기도 따로 연결하고 분실 시 해당 기기를 해제한다. 실제 사용에 앞서 휴대폰 초대·개인 일정 격리·해제 후 재접속·백업 복원을 확인한다. 이 배포는 빈 저장소로 시작한다. 기존 PC 일정을 이전하려면 별도 이관과 건수·작성자·공개 범위 검증이 필요하다.
+새 기기에는 **달력 주소 복사**로 얻은 주소를 개인 메시지로 보낸다. 친구가 설치한 앱을 열면 **기기 초대**에서 10분짜리 일회용 초대 링크를 만들어 따로 보낸다. 별도 통화 등으로 6자리 숫자를 대조한 뒤 소유자가 승인한다. 새 기기도 따로 연결하고 분실 시 해당 기기를 해제한다. 실제 사용에 앞서 휴대폰 초대·개인 일정 격리·해제 후 재접속·백업 복원을 확인한다. 이 배포는 빈 저장소로 시작한다. 기존 PC 일정을 이전하려면 별도 이관과 건수·작성자·공개 범위 검증이 필요하다.
 
 ## 개발 검증
 

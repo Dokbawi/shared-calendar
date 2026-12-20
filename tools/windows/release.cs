@@ -63,6 +63,7 @@ if (rust)
         File.ReadAllBytes(native).AsSpan().IndexOf(Encoding.ASCII.GetBytes(pin)) < 0)
         throw new InvalidDataException("Rust build version or trust pin mismatch.");
     File.Copy(native, Path.Combine(windows, "SharedCalendar.Desktop.exe"), true);
+    File.Copy(Path.Combine(target, "release", "CalendarStart.exe"), Path.Combine(windows, "CalendarStart.exe"));
 }
 Run("py", "-3.13", "-B", "tools/windows/package.py", "--origin", args[1], "--release", output,
     "--runtime", rust ? "rust" : "dotnet");
