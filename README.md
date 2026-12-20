@@ -2,26 +2,45 @@
 
 두 사람이 한국 공휴일과 일정을 함께 관리하는 달력입니다. Windows 바탕화면 앱과 Android·iPhone 홈 화면 웹앱을 지원합니다.
 
-**[Windows x64 설치 파일 받기](https://github.com/Dokbawi/shared-calendar/releases/latest/download/SharedCalendar-Windows.zip)** · [릴리즈와 파일 검증 정보](https://github.com/Dokbawi/shared-calendar/releases/latest)
+## 설치와 기기 연결
 
-1. ZIP을 **모두 압축 풀기**로 풀고 폴더 안의 `Start-Calendar.cmd`를 두 번 클릭합니다. Windows x64와 Microsoft Edge WebView2 Runtime이 필요합니다.
-2. 달력 소유자에게 일회용 초대 링크를 받아 **기기 연결** 화면에 붙여넣고 **연결 요청**을 누릅니다.
-3. 소유자와 통화로 6자리 숫자를 대조하고 승인을 받습니다. 기기를 추가할 때마다 새 초대를 받으세요.
+[최신 릴리즈 및 설치 안내](https://github.com/Dokbawi/shared-calendar/releases/latest)
 
-이 설치본은 지정된 달력 서버에 연결됩니다. 설치 파일은 공개되어 있고 일정은 승인된 기기에서만 볼 수 있습니다. 별도 달력을 운영하려면 아래 서버 설치 및 빌드 절차를 사용하세요. 초대 링크와 복구 코드는 GitHub 이슈에 올리지 마세요.
+Android와 iPhone은 APK나 IPA 없이 홈 화면 웹앱으로 설치합니다. **달력 소유자가 개인 메시지로 보낸 달력 주소**를 여세요. 이 GitHub 페이지를 홈 화면에 추가하면 달력이 열리지 않습니다.
 
-## 현재 사용 가능한 범위
+### Android
+
+1. Chrome에서 달력 주소를 엽니다. 메신저 안에서 열렸다면 주소를 복사해 Chrome에 붙여넣으세요.
+2. 오른쪽 위 **⋮ → 홈 화면에 추가 → 설치**를 누릅니다. 기기에 따라 **앱 설치**로 표시됩니다.
+3. 홈 화면의 달력 아이콘을 눌러 앱을 엽니다.
+
+### iPhone
+
+1. Safari에서 달력 주소를 엽니다.
+2. **공유 → 홈 화면에 추가**를 선택합니다. **웹 앱으로 열기**가 보이면 켠 뒤 **추가**를 누릅니다.
+3. 홈 화면의 달력 아이콘을 눌러 앱을 엽니다.
+
+### Windows x64
+
+[Windows 설치 ZIP 받기](https://github.com/Dokbawi/shared-calendar/releases/latest/download/SharedCalendar-Windows.zip) → **모두 압축 풀기** → `Start-Calendar.cmd` 실행. Microsoft Edge WebView2 Runtime이 필요합니다.
+
+### 기기 연결
+
+1. 설치한 앱에서 **기기 연결** 화면이 열리면 소유자에게 일회용 초대 링크를 요청하세요.
+2. **일회용 초대 링크**에 붙여넣고 **기기 이름**을 입력한 뒤 **연결 요청**을 누르세요.
+3. 소유자와 통화로 화면의 6자리 숫자를 대조하세요. 승인이 끝날 때까지 앱을 열어 두세요.
+
+초대는 10분 동안 한 번만 유효합니다. 새 기기마다 따로 요청하세요. 달력 주소, 초대 링크, 확인 숫자, 복구 코드는 공개 게시판에 남기지 마세요.
+
+설치 ZIP에는 연결할 서버 주소가 들어 있습니다. 달력 소유자의 승인 후에만 일정에 접근할 수 있습니다. 별도 달력을 운영하려면 아래 서버 설치 및 빌드 절차를 이용하세요.
+
+## 지원 범위
 
 한 서버에서 소유자 한 명과 친구 한 명의 기기를 연결·해제하고 한국 공휴일을 조회한다. 같은 사람의 기기는 여러 대 등록할 수 있다. 기존 일정은 소유자 개인 일정으로 가져올 수 있다. 새로운 기기는 소유자 승인 후 연결한다.
 
-## 설치와 기능 업데이트
+Windows 바탕화면 앱에서 창 크기와 투명도를 조절할 수 있습니다. 승인된 Windows 브라우저에서도 **기기 설정 → 업데이트 → 설치 방법**에서 설치 ZIP을 받을 수 있습니다. 브라우저와 전용 앱은 각각 연결해야 합니다.
 
-이미 연결한 PC는 바탕화면 바로가기로 연다. 다른 기기는 소유자에게 받은 달력 주소를 열고 설치한 다음 해당 앱에서 일회용 초대 링크로 기기를 연결한다. 주소만 열면 기기 연결 화면이 나온다.
-
-- Android는 [Chrome 설치 안내](https://support.google.com/chrome/answer/9658361?hl=ko&co=GENIE.Platform%3DAndroid)를 따라 메뉴에서 홈 화면에 추가 후 설치를 선택한다.
-- iPhone은 [Safari 설치 안내](https://support.apple.com/ko-kr/guide/iphone/iphea86e5236/ios)를 따라 공유 → 홈 화면에 추가 → 웹 앱으로 열기 → 추가를 누른다.
-- Windows 웹앱은 [Edge 앱 설치 안내](https://support.microsoft.com/ko-kr/edge/install-manage-or-uninstall-apps-in-microsoft-edge)를 참조한다. 바탕화면 크기·투명도 조절은 Windows 전용 앱에서 지원한다.
-- Windows 전용 앱은 위 GitHub 릴리즈에서 바로 받을 수 있다. 서버에서 직접 받는 방법도 있다. 승인된 Windows 브라우저의 **기기 설정 → 업데이트** 아래 설치 안내에서 ZIP을 받고 압축을 모두 풀어 `Start-Calendar.cmd`를 실행한다. 브라우저와 전용 앱은 처음에 따로 연결해야 한다. 기존 앱에서 설정에 Windows 버전이 표시되지 않는다면 앱을 종료한 후 새 폴더에서 이 과정을 한 번 진행한다. 같은 Windows 계정과 서버 주소를 사용하면 기존 기기 프로필을 유지한다.
+## 기능 업데이트
 
 **기기 설정 → 업데이트**에서 현재 버전과 변경점을 확인한다. 자동 업데이트는 기기별로 기본 켜짐이다. 앱을 열거나 복귀할 때, 온라인으로 전환할 때, 앱이 보이는 동안 한 시간마다 확인한다. 끄면 업데이트 버튼으로 새 버전을 확인하고 적용한다. 편집·전송이 끝나야 화면을 다시 열며 다른 달력 창이 열려 있으면 닫을 때까지 기다린다. 업데이트 중 문제가 생기면 연결을 확인하고 다시 누른다. 서비스 워커가 없는 브라우저는 업데이트 버튼으로 새 창에서 최신 달력을 연다. 정상 동작을 확인한 뒤 이전 창을 닫는다. Android와 iPhone은 APK를 설치하지 않는다. 새 웹 버전이 배포되면 실행 중인 앱에서 확인한 뒤 적용한다.
 
@@ -39,7 +58,8 @@ Windows x64 버전 0.4.0부터 실행기와 바탕화면 창은 Rust로 실행�
 $env:CARGO_HOME = "$PWD/dist/rust-sdk/cargo"
 $env:RUSTUP_HOME = "$PWD/dist/rust-sdk/rustup"
 $env:CARGO_TARGET_DIR = "$PWD/dist/rust-build"
-$env:Path = "$env:CARGO_HOME/bin;D:/msys64/mingw64/bin;$env:Path"
+$mingwBin = Read-Host 'MinGW-w64 bin 폴더 경로'
+$env:Path = "$env:CARGO_HOME/bin;$mingwBin;$env:Path"
 ```
 
 시험용 앱은 가상 주소와 일회성 시험 키를 사용한다. `tests/windows`의 Python 검사에는 psutil, comtypes가 필요하다. 창 시험에는 test 빌드가 출력한 폴더의 `windows/SharedCalendar.Desktop.exe`를 지정한다. 비교 시에는 운영 프로필과 분리된 동일한 미리보기 창을 순서대로 연다.
@@ -100,10 +120,11 @@ PowerShell에서 저장소 루트를 열고 실제 환경 값으로 설정한다
 
 ```powershell
 $env:CALENDAR_ORIGIN = 'https://localhost:8443'
-$env:CALENDAR_CERT = 'C:\private\calendar\localhost-chain.pem'
-$env:CALENDAR_KEY = 'C:\private\calendar\localhost-key.pem'
+$env:CALENDAR_CERT = Read-Host '인증서 체인 파일 경로'
+$env:CALENDAR_KEY = Read-Host '개인 키 파일 경로'
 $env:CALENDAR_DATA = "$HOME\.shared-calendar"
-node server/access/main.mjs setup "하늘"
+$displayName = Read-Host '소유자 표시 이름'
+node server/access/main.mjs setup "$displayName"
 node server/access/main.mjs
 ```
 
@@ -183,7 +204,7 @@ if ($LASTEXITCODE -eq 0) {
 
 소유자가 직접 비공개 터미널에서 `node tools/cloudflare/owner.mjs $origin "표시 이름"`을 실행한다. 화면의 해시를 본인 Worker의 임시 Secret `BOOTSTRAP_HASH`로 저장하고 안내에 따라 주소를 다시 입력한다. 원본 키는 명령행·주소·설정 파일에 쓰지 않는다. 소유자 링크로 첫 기기를 등록하고 복구 코드는 비밀번호 관리자에 보관한다. 임시 Secret을 제거하고 터미널 기록을 공유하지 않는다. 공휴일 API를 쓰는 경우 별도 Secret `KASI_SERVICE_KEY`를 사용한다.
 
-친구에게는 앱에서 발급한 10분짜리 일회용 초대만 보낸다. 별도 통화 등으로 6자리 숫자를 대조한 뒤 소유자가 승인한다. 새 기기도 따로 연결하고 분실 시 해당 기기를 해제한다. 실제 사용에 앞서 휴대폰 초대·개인 일정 격리·해제 후 재접속·백업 복원을 확인한다. 이 배포는 빈 저장소로 시작한다. 기존 PC 일정을 이전하려면 별도 이관과 건수·작성자·공개 범위 검증이 필요하다.
+휴대폰에는 **달력 주소 복사**로 얻은 주소를 개인 메시지로 보낸다. 친구가 홈 화면에서 달력을 열면 **기기 초대**에서 10분짜리 일회용 초대 링크를 만들어 따로 보낸다. 별도 통화 등으로 6자리 숫자를 대조한 뒤 소유자가 승인한다. 새 기기도 따로 연결하고 분실 시 해당 기기를 해제한다. 실제 사용에 앞서 휴대폰 초대·개인 일정 격리·해제 후 재접속·백업 복원을 확인한다. 이 배포는 빈 저장소로 시작한다. 기존 PC 일정을 이전하려면 별도 이관과 건수·작성자·공개 범위 검증이 필요하다.
 
 ## 개발 검증
 
