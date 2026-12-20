@@ -70,8 +70,26 @@ setTimeout(()=>{ask();note('ready')}, 550)
         }
     ''')
     reader = native / "src/calendar_task.rs"
-    change(reader, "if !approve(options) {", "if options.origin != \"https://preview.example\" {")
-    change(reader, "match query(target) {", 'match Ok::<String,&str>("fixture".to_string()) {')
+    # Keep the real origin, public-key scope, grant persistence and read_year control flow.
+    # Replace only the user's answer and the final read of the external app.
+    source = reader.read_text(encoding="utf8")
+    change(reader, source[source.index("let yes = unsafe {"):source.index("if yes != IDYES")], '''
+        let answer = std::env::var("FIXTURE_ANSWER").expect("unexpected permission prompt");
+        std::fs::write(options.data.join("prompt"), &answer).unwrap();
+        let yes = if answer == "allow" {IDYES} else {0};
+    ''')
+    change(reader, "match query(target) {", '''
+        std::fs::write(options.data.join("read"), "fixture").unwrap();
+        match Ok::<String,&str>("fixture".to_string()) {
+    ''')
+    change(native / "src/main.rs", "fn main() {", '''fn main() {
+        if std::env::var_os("FIXTURE_CONSENT").is_some() {
+            let options = Options::load().unwrap();
+            let reply = calendar_task::read_year(&options,"test");
+            std::fs::write(options.data.join("reply"), reply).unwrap();
+            return;
+        }
+    ''')
     subprocess.run(["cargo", "build", "--release", "--locked", "--bin", "shared-calendar",
                     "--manifest-path", native / "Cargo.toml"], check=True, timeout=240,
                    env=dict(os.environ, CALENDAR_UPDATE_PUBLIC_KEY="AQID"))
@@ -81,6 +99,26 @@ setTimeout(()=>{ask();note('ready')}, 550)
     shutil.copyfile(release / "windows" / loader, work / loader)
     env = dict(os.environ, FIXTURE_TRACE=str(trace), FIXTURE_SITE=str(site), LOCALAPPDATA=str(work),
                CALENDAR_ORIGIN=ORIGIN, APPDATA=str(work))
+    import json
+    data = work / "SharedCalendar/Desktop"
+    data.mkdir(parents=True)
+    for server, answer in [(ORIGIN, "allow"), (ORIGIN, None),
+                           ("https://other.invalid", "deny"), (ORIGIN, None)]:
+        child = dict(env, CALENDAR_ORIGIN=server, FIXTURE_CONSENT="1")
+        child.pop("FIXTURE_ANSWER", None)
+        if answer:
+            child["FIXTURE_ANSWER"] = answer
+        for item in ("read", "reply", "prompt"):
+            (data / item).unlink(missing_ok=True)
+        subprocess.run([work / EXE], cwd=work, env=child, timeout=10, check=True)
+        assert (data / "prompt").exists() == bool(answer)
+        reply = json.loads((data / "reply").read_text(encoding="utf8"))
+        if answer == "deny":
+            assert not (data / "read").exists()
+            assert reply == {"type":"calendar-import", "id":"test", "ok":False, "error":"cancelled"}
+        else:
+            assert (data / "read").exists() and reply["ok"] and reply["text"] == "fixture"
+    print("A allow + restart, B denied (zero reads and no text), A still allowed")
     proc = psutil.Popen([work / EXE], cwd=work, env=env)
     hwnd = None
     try:
