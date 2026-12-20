@@ -410,6 +410,7 @@ impl Session {
                     if allowed {
                         let mut id = 0;
                         unsafe { args.NavigationId(&mut id)? };
+                        session.loaded.set(false);
                         session.navigation_id.set(Some(id));
                     } else if !session.loaded.get() {
                         session.fail(false);
@@ -426,9 +427,51 @@ impl Session {
             }
             Ok(())
         }));
-        let popup = NewWindowRequestedEventHandler::create(Box::new(|_, args| {
+        let session = Rc::downgrade(self);
+        let popup = NewWindowRequestedEventHandler::create(Box::new(move |core, args| {
             if let Some(args) = args {
                 unsafe { args.SetHandled(true)? };
+                if let (Some(session), Some(core)) = (session.upgrade(), core) {
+                    if session.generation.get() == generation
+                        && session.options.key.is_some()
+                        && session.options.preview.is_none()
+                        && session.loaded.get()
+                        && !session.update_queued.get()
+                        && session.allows_source(&core)
+                    {
+                        let uri = string(|value| unsafe { args.Uri(value) })?;
+                        if let Some(id) =
+                            crate::calendar_task::request_id(&session.options.origin, &uri)
+                        {
+                            let mut gesture = BOOL::default();
+                            unsafe { args.IsUserInitiated(&mut gesture)? };
+                            if gesture.as_bool()
+                                && session.visible.get()
+                                && session.interactive.get()
+                            {
+                                let request_id = id.to_owned();
+                                let options = session.options.clone();
+                                session.run_worker(
+                                    &core,
+                                    id,
+                                    crate::calendar_task::failure(id, "failed"),
+                                    move || {
+                                        (
+                                            crate::calendar_task::read_year(&options, &request_id),
+                                            false,
+                                        )
+                                    },
+                                );
+                            } else {
+                                session.reply(
+                                    Some(&core),
+                                    &crate::calendar_task::failure(id, "cancelled"),
+                                    false,
+                                );
+                            }
+                        }
+                    }
+                }
             }
             Ok(())
         }));
@@ -687,26 +730,46 @@ impl Session {
             self.reply(Some(core), &failed_reply(&meta.id), false);
         } else if meta.action == "stage" {
             let options = self.options.clone();
-            let hwnd = self.hwnd.0 as usize;
             let id = meta.id.into_owned();
-            let (send, reply) = mpsc::channel();
-            let worker = std::thread::Builder::new().spawn(move || {
-                let result = crate::updates::handle(&options, &request);
-                let _ = send.send(result);
-                post(HWND(hwnd as *mut c_void), WM_APP + 14, 0);
+            self.run_worker(core, &id, failed_reply(&id), move || {
+                crate::updates::handle(&options, &request)
             });
-            if worker.is_ok() {
-                *self.pending_update.borrow_mut() = Some(PendingUpdate {
-                    generation: self.generation.get(),
-                    navigation_id: self.navigation_id.get(),
-                    reply,
-                });
-            } else {
-                self.reply(Some(core), &failed_reply(&id), false);
-            }
         } else {
             let (reply, close) = crate::updates::handle(&self.options, &request);
             self.reply(Some(core), &reply, close);
+        }
+    }
+
+    fn run_worker(
+        &self,
+        core: &ICoreWebView2,
+        id: &str,
+        failure: String,
+        job: impl FnOnce() -> (String, bool) + Send + 'static,
+    ) {
+        if self.pending_update.borrow().is_some() {
+            self.reply(
+                Some(core),
+                &crate::calendar_task::failure(id, "busy"),
+                false,
+            );
+            return;
+        }
+        let hwnd = self.hwnd.0 as usize;
+        let (send, reply) = mpsc::channel();
+        let worker = std::thread::Builder::new().spawn(move || {
+            if send.send(job()).is_ok() {
+                post(HWND(hwnd as *mut c_void), WM_APP + 14, 0);
+            }
+        });
+        if worker.is_ok() {
+            *self.pending_update.borrow_mut() = Some(PendingUpdate {
+                generation: self.generation.get(),
+                navigation_id: self.navigation_id.get(),
+                reply,
+            });
+        } else {
+            self.reply(Some(core), &failure, false);
         }
     }
 

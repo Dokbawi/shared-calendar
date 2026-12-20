@@ -1,5 +1,8 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+#[path = "../protected.rs"]
+mod protected;
+use protected::protect;
 use std::{
     cell::RefCell,
     env,
@@ -8,18 +11,14 @@ use std::{
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
-    ptr::{null, null_mut},
-    slice,
+    ptr::null_mut,
 };
 use tempfile::NamedTempFile;
 use url::{Host, Url};
 use windows_sys::{
     core::w,
     Win32::{
-        Foundation::{LocalFree, HWND, LPARAM, WPARAM},
-        Security::Cryptography::{
-            CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
-        },
+        Foundation::{HWND, LPARAM, WPARAM},
         Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
         System::LibraryLoader::GetModuleHandleW,
         UI::{Controls::EM_LIMITTEXT, Input::KeyboardAndMouse::SetFocus, WindowsAndMessaging::*},
@@ -87,48 +86,6 @@ fn canonical_origin(input: &str) -> Option<String> {
             Some(url.origin().ascii_serialization())
         }
         _ => None,
-    }
-}
-
-fn protect(bytes: &[u8], decrypt: bool) -> io::Result<Vec<u8>> {
-    let input = CRYPT_INTEGER_BLOB {
-        cbData: bytes.len() as u32,
-        pbData: bytes.as_ptr().cast_mut(),
-    };
-    let mut output = CRYPT_INTEGER_BLOB::default();
-    let succeeded = unsafe {
-        if decrypt {
-            CryptUnprotectData(
-                &input,
-                null_mut(),
-                null(),
-                null(),
-                null(),
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut output,
-            )
-        } else {
-            CryptProtectData(
-                &input,
-                null(),
-                null(),
-                null(),
-                null(),
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut output,
-            )
-        }
-    };
-    if succeeded == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if output.pbData.is_null() {
-        return Ok(Vec::new());
-    }
-    unsafe {
-        let result = slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
-        LocalFree(output.pbData.cast());
-        Ok(result)
     }
 }
 

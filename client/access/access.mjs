@@ -3,7 +3,7 @@ import {installGuide, mountUpdates, updatePanel} from '/updates/panel.mjs';
 import {importPanel, mountCalendarImport} from '/access/import-calendar.mjs';
 
 const app=document.querySelector('#app'), status=document.querySelector('#status');
-let stream,me,waiting,claimTimer,lastInfo,schedule,reconnectTimer,disposeUpdates;
+let stream,me,waiting,claimTimer,lastInfo,schedule,reconnectTimer,disposeUpdates,calendarImport;
 let updateBlockingRequests=0;
 const initialInvite=new URLSearchParams(location.hash.slice(1)).get('invite');
 if(location.hash)history.replaceState(null,'','/');
@@ -61,6 +61,7 @@ function connect(invite=''){
 function disconnect(){
   stream?.close();stream=null;clearTimeout(claimTimer);clearTimeout(reconnectTimer);
   disposeUpdates?.();disposeUpdates=null;
+  calendarImport?.dispose();calendarImport=null;
   schedule?.dispose();schedule=null;me=null;waiting=null;lastInfo=null;
   connect();notice('연결이 해제되었어요. 새 초대를 받아 주세요.');
 }
@@ -116,7 +117,7 @@ async function refresh(){
   renderOwner();
 }
 function canUpdate(){
-  if(!me||waiting||updateBlockingRequests)return false;
+  if(!me||waiting||updateBlockingRequests||calendarImport?.isBusy())return false;
   if(app.querySelector('dialog[open],#invite:not([hidden]),#recover,#connect'))return false;
   const now=Date.now();
   return !Array.from(app.querySelectorAll('#issued:not([hidden]),#requests [data-until]')).some(node=>
@@ -127,6 +128,7 @@ async function dashboard(websocket){
   document.getElementById('jump-access').hidden=false
   schedule?.dispose();
   disposeUpdates?.();
+  calendarImport?.dispose();calendarImport=null;
   app.innerHTML='<div class="schedule-dashboard"><section id="schedule-panel" aria-labelledby="schedule-heading"></section>'+
    '<div class="schedule-access" id="device-settings"><h1>공유와 기기</h1><p>'+esc(me.name)+' · '+(owner?'소유자':'친구')+'</p>'+
    '<section class="share-actions">'+button('달력 주소 복사','copy-address')+(owner?button('기기 초대','open-invite','','primary'):'')+'</section>'+
@@ -160,7 +162,7 @@ async function dashboard(websocket){
       renderEditingSetting();
     },
   });
-  if(owner)mountCalendarImport(el('device-settings'),api,()=>void schedule?.refresh());
+  if(owner)calendarImport=mountCalendarImport(el('device-settings'),api,()=>void schedule?.refresh());
   if(toggle){
     renderEditingSetting();
     toggle.addEventListener('change',async()=>{

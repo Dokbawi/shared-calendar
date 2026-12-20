@@ -1,6 +1,6 @@
 // Increase this version for each published set of calendar features.
-export const version = '0.3.1'
+export const version = '0.3.2'
 export const changes = [
-  '기기 설정에서 기존 CalendarTask의 텍스트 내보내기를 가져올 수 있어요.',
-  '이미 가져온 일정은 중복 확인에서 건너뛰고 새 일정의 공개 범위를 선택해요.',
+  'Windows 앱에서 올해 CalendarTask 일정을 한 번 눌러 공유 일정으로 가져올 수 있어요.',
+  '이미 가져온 일정은 건너뛰고, 필요하면 텍스트 파일을 따로 가져올 수 있어요.',
 ]

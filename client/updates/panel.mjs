@@ -250,10 +250,10 @@ export function mountUpdates(host, alert, canApply) {
   const wanted = () => manual || (workerAvailable && (wasEnabled || afterRestartWeb !== undefined))
   const desktopWanted = () => desktopOffer && (manual || (wasEnabled && !desktopOffer.blocked))
   const idle = () => !signal.aborted && !document.hidden && canApply()
-  const defer = message => {
-    showStatus(message)
+  const defer = (message, display = showStatus) => {
+    display(message)
     clearTimeout(retryTimer)
-    if (!document.hidden) retryTimer = setTimeout(() => { void apply() }, 1600)
+    if (!signal.aborted && !document.hidden) retryTimer = setTimeout(() => { void apply() }, 1600)
   }
   function failed(message) {
     manual = false
@@ -289,22 +289,26 @@ export function mountUpdates(host, alert, canApply) {
     }
   }
 
+  function mayApplyDesktop() {
+    if (!desktopWanted()) {
+      showDesktopStatus('새 Windows 앱을 설치하려면 업데이트를 누르세요.')
+      return false
+    }
+    if (idle()) return true
+    defer('현재 작업이 끝나면 Windows 앱을 업데이트해요.', showDesktopStatus)
+    return false
+  }
+
   async function applyDesktop(target) {
+    if (!mayApplyDesktop()) return
     if (desktopStaged !== target) {
       showDesktopStatus('Windows 앱 업데이트를 내려받고 확인하고 있어요.')
       const archive = await downloadDesktop(signal)
+      if (!mayApplyDesktop()) return
       const prepared = await sendDesktop(bridge, 'stage', target.release, signal, archive)
       if (!prepared.ok || prepared.version !== target.version) throw new Error('Desktop preparation failed')
       desktopStaged = target
-    }
-    if (!desktopWanted()) {
-      showDesktopStatus('새 Windows 앱을 설치하려면 업데이트를 누르세요.')
-      return
-    }
-    if (!idle()) {
-      showDesktopStatus('편집이나 기기 연결이 끝나면 Windows 앱을 다시 열어요.')
-      if (!document.hidden) retryTimer = setTimeout(() => { void apply() }, 1600)
-      return
+      if (!mayApplyDesktop()) return
     }
     showDesktopStatus('Windows 앱을 다시 열고 있어요.')
     // Resume the same web update after the new Windows process starts.

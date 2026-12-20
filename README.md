@@ -71,7 +71,7 @@ $env:Path = "$env:CARGO_HOME/bin;$mingwBin;$env:Path"
 ```powershell
 py -3.13 -B tests/windows/installer.py
 cargo test --locked --release --manifest-path client/windows/Cargo.toml
-dotnet run --file tools/windows/release.cs -- test https://calendar.invalid 0.5.0 --rust
+dotnet run --file tools/windows/release.cs -- test https://calendar.invalid 0.6.0 --rust
 $testExe = Read-Host '방금 만든 test 폴더의 windows/SharedCalendar.Desktop.exe 경로'
 py -3.13 -B tests/windows/controls.py $testExe
 # 창 복귀 시험은 미리보기 창을 잠시 앞으로 가져온다.
@@ -90,7 +90,7 @@ dotnet run --file tools/windows/release.cs -- init $origin
 발행할 때마다 같은 계정과 주소에서 Windows 버전을 올린다. 각 명령이 성공했는지 확인하고 다음 명령으로 넘어간다.
 
 ```powershell
-$version = '0.5.0'
+$version = '0.6.0'
 dotnet run --file tools/windows/release.cs -- build $origin $version --rust
 npm.cmd run cf:check
 npm.cmd run cf:test
@@ -111,7 +111,7 @@ py -3.13 -B tests/windows/setup.py "dist/windows-$version"
 
 ## Windows 월간 달력
 
-0.5.0 새 설치본은 Windows x64와 WebView2 Runtime을 사용한다. .NET Desktop Runtime은 구버전 실행기를 사용할 때만 필요하다. 새 PC에서 설치 프로그램을 실행하고 주소를 입력한 뒤 승인받는다. 같은 Windows 계정과 서버 주소에서 기존 설치본을 교체하면 달력의 WebView2 프로필과 `window.json`을 이어 쓴다. 새 앱은 처음 설치한 폴더의 기본 실행기를 유지하고 업데이트를 사용자별 폴더에서 검증한다. 오류가 나면 직전 정상 버전으로 돌아간다.
+0.6.0 새 설치본은 Windows x64와 WebView2 Runtime을 사용한다. .NET Desktop Runtime은 구버전 실행기를 사용할 때만 필요하다. 새 PC에서 설치 프로그램을 실행하고 주소를 입력한 뒤 승인받는다. 같은 Windows 계정과 서버 주소에서 기존 설치본을 교체하면 달력의 WebView2 프로필과 `window.json`을 이어 쓴다. 새 앱은 처음 설치한 폴더의 기본 실행기를 유지하고 업데이트를 사용자별 폴더에서 검증한다. 오류가 나면 직전 정상 버전으로 돌아간다.
 
 - 제작용 windows 폴더에서 `CALENDAR_ORIGIN`이 없으면 번들한 www 폴더의 예시 일정으로 시작한다. 설치 ZIP에는 예시 자료가 포함되지 않는다. 미리보기에서 바꾼 예시 일정은 앱을 종료하면 사라진다. 창의 위치·크기·불투명도는 다음 실행에 유지된다.
 - 실제 공유 달력은 아래 서버를 준비하고 Windows 앱을 시작할 때 같은 HTTPS 주소를 `CALENDAR_ORIGIN`에 지정한다. 이미 실행 중이면 알림 영역에서 앱을 종료한 뒤 다시 연다. 초대 링크를 기기 연결 화면에 붙여넣어 승인받는다.
@@ -162,11 +162,21 @@ node server/access/main.mjs
 
 ## 개인 일정과 공유 일정
 
-개인 일정은 작성자만 조회·수정·삭제할 수 있다. 공유 일정은 두 사람 모두 편집할 수 있다. 작성자만 공개 범위를 바꿀 수 있다. 새 일정은 공개 범위를 생략하면 공유로 저장한다. 나만 보려면 ‘개인 · 나만’을 선택한다. 기존 일정을 수정할 때 범위를 생략하면 저장된 값을 유지한다. CalendarTask 최초 이전용 명령행은 개인으로 저장한다. 기기 설정에서 파일을 가져올 때는 개인이 기본이며 저장 전에 공유로 바꿀 수 있다. 공유를 해제해도 상대가 이미 받은 사본이나 알림까지 회수할 수는 없다.
+개인 일정은 작성자만 조회·수정·삭제할 수 있다. 공유 일정은 두 사람 모두 편집할 수 있다. 작성자만 공개 범위를 바꿀 수 있다. 새 일정은 공개 범위를 생략하면 공유로 저장한다. 나만 보려면 ‘개인 · 나만’을 선택한다. 기존 일정을 수정할 때 범위를 생략하면 저장된 값을 유지한다. CalendarTask 최초 이전용 명령행은 개인으로 저장한다. 기기 설정에서 파일을 가져올 때는 개인이 기본이며 저장 전에 공유로 바꿀 수 있다. 올해 일정 동기화 버튼은 공유로 바로 저장한다. 공유를 해제해도 상대가 이미 받은 사본이나 알림까지 회수할 수는 없다.
 
-### CalendarTask 일정 가져오기
+### CalendarTask에서 올해 일정 동기화
 
-소유자가 **기기 설정 → 기존 캘린더와 데이터 동기화**를 누르면 Windows에서 실행 중인 CalendarTask 창으로 전환을 시도한다. 전환되지 않으면 직접 연다.
+Windows 0.6.0 이상에서 달력 소유자가 **기기 설정 → 올해 일정 동기화**를 누른다. 한국 시간 기준 올해 1월 1일부터 12월 31일까지 현재 선택한 CalendarTask의 날짜 칸을 읽고 새 항목을 **즉시 둘의 공유 일정으로 저장**한다. 상대방에게 공개할 수 있는 달력인지 먼저 확인한다. 파일을 선택하거나 저장을 한 번 더 누를 필요가 없다. 별도 반복 일정, 알림, 카운트다운과 바탕 화면 메모는 대상에서 제외한다.
+
+- CalendarTask의 퍼즐 모양 메뉴에서 **AI 작업 플랫폼 → AI 앱이 일정을 기록하도록 허용**을 켠다. 이 설정은 연결 앱에 읽기와 쓰기를 함께 허용한다. 이 달력은 현재 달력 확인과 날짜 칸 조회만 요청한다. 다른 AI 앱이나 외부 모델에 연결할 필요가 없다. 가져오기 뒤 설정을 끄면 다음 사용 전 다시 켜야 한다.
+- CalendarTask에서 **설정 복사**를 누른 다음 Windows 작업 표시줄에서 둘이 쓰는 달력 아이콘을 우클릭한다. **CalendarTask 연결 → 예**를 눌러 연결 키를 현재 Windows 계정으로 보호해 저장한다. 설정에는 접근 키가 들어 있으므로 채팅과 소스에 붙여 넣지 말고 클립보드 기록에서도 삭제한다. 다시 연결하려면 같은 과정을 반복한다. 연결을 해제하려면 **CalendarTask 연결 → 아니요**를 선택한다.
+- 이 PC에서 처음 연결하는 서버는 Windows의 확인 창에서 대상 주소를 확인한 후 허용한다. 승인한 서버에서만 버튼을 눌러 가져올 수 있다. 별도의 상시 조회는 없다.
+- 파일 가져오기와 중복 기록을 함께 사용한다. 이전에 가져온 항목은 양쪽에서 편집하거나 삭제한 뒤에도 같은 원본으로 다시 추가되지 않는다. 원본의 날짜나 문구, 완료 여부를 바꾸면 별개의 항목으로 인식할 수 있다. 글자색은 제거하고 완료 표시는 한국어 내보내기 형식인 ‘(완료)’로 가져온다.
+- CalendarTask 3.34.328.9898의 제조사 서명을 확인한 Windows 연동 프로그램과 일치하는 버전만 실행한다. 버전이 달라지거나 한도(1,500건 또는 변환한 텍스트 256 KiB)를 초과하면 파일로 기간을 나눠 가져온다. 도중에 읽기가 실패하면 수집된 일부를 전송하지 않는다.
+
+### CalendarTask 파일 가져오기
+
+소유자가 **기기 설정 → 파일로 가져오기**(구버전은 **기존 캘린더와 데이터 동기화**)를 누르면 Windows에서 실행 중인 CalendarTask 창으로 전환을 시도한다. 전환되지 않으면 직접 연다.
 
 1. CalendarTask에서 **내보내기 → 텍스트 파일 → 항상**으로 저장하고 달력으로 돌아와 파일을 고른다. 한 번에 UTF-8 텍스트 256 KiB, 일정 1,500건까지 가능하다.
 2. **서버에서 중복 확인**을 누르면 내보낸 내용이 연결된 서버로 전송된다. 추가·중복 건수를 확인한다.

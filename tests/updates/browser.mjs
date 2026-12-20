@@ -180,17 +180,30 @@ async function desktopScenarios(browser) {
     window.updateMessages = []
     new MutationObserver(() => window.updateMessages.push(banner.textContent)).observe(banner, {childList:true})
   })
-  await click()
-  await panel.waitForFunction(() => !!window.finishDesktopStage)
+  const actionsBeforeDownload = await actions()
+  let receiveDownload
+  const requestedDownload = new Promise(resolve => {receiveDownload = resolve})
+  await panel.route('**/api/desktop/package', route=>{receiveDownload(route)},{times:1})
+  const [download] = await Promise.all([
+    requestedDownload, panel.waitForRequest('**/api/desktop/package',{timeout:8000}), click(),
+  ])
   assert.deepEqual(await panel.evaluate(() => window.updateMessages), [
     '달력 새 버전 ' + target + ' · Windows 앱 새 버전 ' + nextDesktop + '이 나왔어요.',
   ])
   console.log('Windows-only release announced once across reload, simultaneous web and Windows releases shared one announcement')
   await panel.locator('#month-add').click()
   await panel.locator('[name=title]').fill('다운로드 도중 편집')
-  await panel.evaluate(() => window.finishDesktopStage())
-  await desktopStatus('편집이나 기기 연결이 끝나면')
+  await download.continue()
+  await desktopStatus('현재 작업이 끝나면')
   assert.equal(await panel.locator('[name=title]').inputValue(),'다운로드 도중 편집')
+  assert.deepEqual((await actions()).slice(actionsBeforeDownload.length),['check'])
+  await panel.locator('#schedule-cancel').click()
+  await panel.waitForFunction(() => !!window.finishDesktopStage)
+  await panel.locator('#month-add').click()
+  await panel.locator('[name=title]').fill('검증 도중 편집')
+  await panel.evaluate(() => window.finishDesktopStage())
+  await desktopStatus('현재 작업이 끝나면')
+  assert.equal(await panel.locator('[name=title]').inputValue(),'검증 도중 편집')
   assert.ok(!(await actions()).includes('apply'))
   await panel.locator('#schedule-cancel').click()
   await panel.locator('#desktop-restarting').waitFor()
@@ -214,7 +227,7 @@ async function desktopScenarios(browser) {
   assert.ok(!(await actions()).includes('apply'))
   assert.equal(await panel.evaluate(() => localStorage.getItem('calendar.webUpdateAfterDesktop')), '')
   await native.close()
-  console.log('Windows manual verified manifest and package, deferred restart after new draft, resumed simultaneous web update once')
+  console.log('Windows manual verified manifest and package, deferred stage during download and restart during verification, resumed simultaneous web update once')
 
   publishDesktop(change(2))
   const blocked = await nativeContext(browser, true)
@@ -242,16 +255,17 @@ async function desktopScenarios(browser) {
   await panel.locator('#month-add').click()
   await panel.locator('[name=title]').fill('자동 업데이트 중 유지할 초안')
   await panel.waitForFunction(() => document.querySelector('#update-now')?.getAttribute('aria-busy') === 'false')
+  const actionsBeforeAuto = await actions()
   publishDesktop(change(2))
   await panel.evaluate(() => window.dispatchEvent(new Event('online')))
-  await desktopStatus('편집이나 기기 연결이 끝나면')
-  assert.deepEqual((await actions()).slice(-2), ['check','stage'])
+  await desktopStatus('현재 작업이 끝나면')
+  assert.deepEqual((await actions()).slice(actionsBeforeAuto.length), ['check'])
   assert.equal(await panel.locator('[name=title]').inputValue(),'자동 업데이트 중 유지할 초안')
   await panel.locator('#schedule-cancel').click()
   await panel.waitForFunction(() => window.desktopApplied)
   assert.deepEqual((await actions()).slice(-3), ['check','stage','apply'])
   await automatic.close()
-  console.log('Windows auto mode verified and staged without a click, waited for draft to close before applying')
+  console.log('Windows auto mode verified without a click, waited for draft to close before staging and applying')
 
   const mobile = await browser.newContext({
     viewport:{width:390,height:844}, isMobile:true, hasTouch:true,

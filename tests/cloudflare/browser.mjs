@@ -4,6 +4,7 @@ import {createHash, randomBytes} from 'node:crypto'
 import {createServer} from 'node:net'
 import {once} from 'node:events'
 import {unstable_dev} from 'wrangler'
+import {today} from '../../client/dates/index.mjs'
 const {chromium}=createRequire(import.meta.url)('playwright')
 const ip='127.0.0.1'
 const listener=createServer().listen(0,ip)
@@ -76,7 +77,7 @@ try{
   await friend.locator('#schedule-list').getByText(/읽기 전용/).waitFor()
   const streamOpened=friend.waitForEvent('websocket',{predicate:ws=>ws.url().endsWith('/api/stream')})
   await friend.reload()
-  const active=await streamOpened
+  await streamOpened
   await friend.locator('#schedule-list').getByText(/읽기 전용/).waitFor()
   await friend.locator('#schedule-list button').first().tap()
   await friend.locator('#schedule-read-only').waitFor()
@@ -90,6 +91,7 @@ try{
   await friend.locator('#schedule-cancel').click()
   assert.equal(await friend.getByText('나만 보는 시험').count(),0)
   assert.equal(await friend.getByRole('button',{name:'기존 캘린더와 데이터 동기화'}).count(),0)
+  assert.ok(await owner.locator('#sync-calendar-year').isHidden())
   await owner.evaluate(()=>{
     const bridge=new EventTarget()
     bridge.postMessage=request=>{
@@ -132,15 +134,137 @@ try{
   assert.ok(await modal.getByRole('button',{name:'가져오기',exact:true}).isHidden())
   await modal.getByRole('button',{name:'닫기'}).click()
   console.log('CalendarTask dialog: bridge, invalid file, explicit upload, private save and duplicate preview OK')
+
+  const nativeScript = () => {
+    const bridge = new EventTarget()
+    const native = window.testCalendarNative = {popups:[], desktop:[]}
+    window.calendarDesktopVersion = '0.6.0'
+    window.chrome.webview = bridge
+    bridge.postMessage = request => {
+      if (request.action === 'calendar-export') return
+      native.desktop.push(request.action)
+      const complete = () => bridge.dispatchEvent(new MessageEvent('message',{data:{
+        type:'calendar-desktop',id:request.id,ok:true,version:'0.6.1',
+      }}))
+      if (request.action === 'stage') native.finishStage = complete
+      else complete()
+    }
+    window.open = (path, target) => {
+      native.popups.push({path,target,active:navigator.userActivation.isActive})
+      return null
+    }
+    native.reply = (patch) => {
+      const path = native.popups.at(-1).path
+      bridge.dispatchEvent(new MessageEvent('message',{data:{
+        type:'calendar-import',id:path.split('/').at(-1),...patch,
+      }}))
+    }
+  }
+  await owner.addInitScript(nativeScript)
+  await friend.addInitScript(nativeScript)
+  let offered = false
+  let packageDownloads = 0
+  await owner.route('**/api/desktop/release', r=>offered
+    ? r.fulfill({json:{payload:'fixture',signature:'A'.repeat(88)}})
+    : r.fulfill({status:404,body:'{}'}))
+  await owner.route('**/api/desktop/package', r=>{
+    packageDownloads++
+    return r.fulfill({body:'fixture'})
+  })
+  await owner.reload()
+  const friendReconnect=friend.waitForEvent('websocket',{predicate:ws=>ws.url().endsWith('/api/stream')})
+  await friend.reload()
+  const currentFriendStream=await friendReconnect
+  await friend.locator('.calendar-month-grid').waitFor()
+  assert.equal(await friend.getByRole('button',{name:'올해 일정 동기화'}).count(),0)
+
+  const sync=owner.getByRole('button',{name:'올해 일정 동기화'})
+  const liveStatus=owner.locator('#calendar-import-live-status')
+  const fallback=owner.getByRole('button',{name:'파일로 가져오기'})
+  await sync.waitFor()
+  await fallback.click()
+  await modal.waitFor()
+  await modal.getByRole('button',{name:'닫기'}).click()
+  // A synthetic DOM event cannot call the native reader.
+  await sync.evaluate(button=>button.click())
+  assert.equal(await owner.evaluate(()=>window.testCalendarNative.popups.length),0)
+  const year = Number(today().slice(0,4))
+  assert.match(await owner.locator('#calendar-import-live-help').textContent(),new RegExp(year+'년 1월 1일~12월 31일'))
+  const yearText = '['+year+'-01-01]\n'+'-'.repeat(80)+'\n1. 현재 해 공유 동기화 시험'
+  const reply = patch => owner.evaluate(patch=>window.testCalendarNative.reply(patch),patch)
+  const beforeLive = uploads.length
+  const popups = () => owner.evaluate(()=>window.testCalendarNative.popups)
+  await sync.click()
+  assert.ok(await sync.isDisabled() && await fallback.isDisabled())
+  await sync.evaluate(button=>button.click())
+  const [attempt] = await popups()
+  assert.equal((await popups()).length,1)
+  assert.match(attempt.path,/^\/__calendar-task-import\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  assert.equal(attempt.target,'_blank')
+  assert.equal(attempt.active,true)
+  await reply({type:'calendar-desktop',ok:true,year,text:yearText})
+  await reply({id:'invalid',ok:true,year,text:yearText})
+  assert.equal(uploads.length,beforeLive)
+  assert.ok(await sync.isDisabled())
+
+  // Offer an automatic desktop update while the native reader has the calendar open.
+  await owner.locator('#update-now[aria-busy=false]').waitFor()
+  offered = true
+  await owner.evaluate(()=>window.dispatchEvent(new Event('online')))
+  await owner.locator('#desktop-update-status').getByText(/현재 작업이 끝나면/).waitFor()
+  assert.deepEqual(await owner.evaluate(()=>window.testCalendarNative.desktop),['check'])
+  assert.equal(packageDownloads,0)
+  await reply({ok:false,error:'disabled'})
+  await liveStatus.getByText(/AI 앱이 일정을 기록하도록 허용.*읽기와 쓰기/).waitFor()
+  await owner.waitForFunction(()=>!!window.testCalendarNative.finishStage)
+  assert.deepEqual(await owner.evaluate(()=>window.testCalendarNative.desktop),['check','stage'])
+  assert.equal(packageDownloads,1)
+  await owner.locator('#auto-update').uncheck()
+  offered = false
+  await owner.evaluate(()=>window.testCalendarNative.finishStage())
+  await owner.locator('#desktop-update-status').getByText(/새 Windows 앱을 설치하려면/).waitFor()
+  assert.equal(uploads.length,beforeLive)
+
+  for (const [response,message] of [
+    [{ok:false,error:'config'},/설정 복사 후 Windows 트레이의 CalendarTask 연결을 여세요/],
+    [{ok:false,error:'unsupported'},/CalendarTask 버전을 확인할 수 없어요/],
+    [{ok:true,year:year-1,text:yearText},/연도를 확인하지 못했어요/],
+    [{ok:true,year,text:yearText.replace('['+year,'['+(year-1))},/연도를 확인하지 못했어요/],
+    [{ok:true,year,text:'X'.repeat(256*1024+1)},/기간을 나눈 파일로/],
+    [{ok:true,year,text:yearText+'\n'+Array.from({length:1500},(_,i)=>(i+2)+'. 테스트').join('\n')},/기간을 나눈 파일로/],
+    [{ok:true,year,text:''},/일정이 없어요/],
+  ]) {
+    await sync.click()
+    await reply(response)
+    await liveStatus.getByText(message).waitFor()
+  }
+  assert.equal(uploads.length,beforeLive)
+  await sync.click()
+  await reply({ok:true,year,text:yearText})
+  await liveStatus.getByText('공유로 가져온 일정 1건 · 이미 옮긴 일정 0건').waitFor()
+  const sharedImports = await friend.evaluate(async()=>(await(await fetch('/api/events')).json()).events)
+  assert.equal(sharedImports.find(event=>event.title==='현재 해 공유 동기화 시험').visibility,'shared')
+  await sync.click()
+  await reply({ok:true,year,text:yearText})
+  await liveStatus.getByText('공유로 가져온 일정 0건 · 이미 옮긴 일정 1건').waitFor()
+  assert.deepEqual(uploads.slice(beforeLive),['save','save'])
+
   assert.equal(await anon.locator('.calendar-month-grid').count(),0)
   assert.equal(await anon.evaluate(async()=> (await fetch('/api/events')).status),401)
-  const closed=active.waitForEvent('close',{timeout:9000})
+  const closed=currentFriendStream.waitForEvent('close',{timeout:9000})
   owner.on('dialog',d=>d.accept())
   await owner.locator('#devices li').filter({hasText:'휴대폰'}).getByRole('button',{name:'해제'}).click()
   await friend.locator('#connect').waitFor()
   await closed
   assert.equal(await friend.getByText('친구 수정').count(),0)
+  await sync.click()
+  const beforeLogout = uploads.length
+  await owner.getByRole('button',{name:'이 기기 연결 끊기'}).click()
+  await owner.locator('#connect').waitFor()
+  await reply({ok:true,year,text:yearText+'\n2. 로그아웃 뒤 폐기할 결과'})
+  assert.equal(uploads.length,beforeLogout)
   assert.deepEqual(errors,[])
+  console.log('CalendarTask one-click: trusted popup, update deferral, year and size checks, shared save, duplicate retry, logout discard OK')
   console.log('Local Workers + Edge desktop/mobile/anonymous: registration, code approval, live edits, collaboration switch after reconnect, private visibility, revocation OK')
 }finally{
   await browser?.close()

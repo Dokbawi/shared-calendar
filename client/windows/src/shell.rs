@@ -45,6 +45,7 @@ const VISIBILITY_MENU: i32 = 203;
 const EXIT_MENU: i32 = 204;
 const STARTUP_MENU: i32 = 205;
 const ADDRESS_MENU: i32 = 206;
+const CALENDAR_TASK_MENU: i32 = 207;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -375,6 +376,14 @@ impl Window {
                 },
             );
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            if self.path.parent().is_some_and(|p| p.ends_with("Desktop")) {
+                AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    CALENDAR_TASK_MENU as usize,
+                    w!("CalendarTask 연결…"),
+                );
+            }
             let startup = crate::startup::Startup::installed();
             if let Some(app) = &startup {
                 let checked = app.enabled().unwrap_or(false);
@@ -423,6 +432,7 @@ impl Window {
                         }
                     }
                 }
+                CALENDAR_TASK_MENU => crate::calendar_task::configure(hwnd),
                 EXIT_MENU => self.close(),
                 _ => {}
             }

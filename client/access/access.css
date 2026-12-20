@@ -65,6 +65,8 @@ footer{display:flex;gap:6px;justify-content:space-between;align-items:center}
 .calendar-import ol{padding-inline-start:18px}
 .calendar-import>*+*{margin-top:10px}
 .calendar-import .actions{flex-wrap:wrap}
+.calendar-import-buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+#calendar-import-live-status:not(:empty){margin-top:8px}
 @media(forced-colors:active){
   .shared-editing input[role=switch]{border-color:ButtonText}
   .shared-editing input[role=switch]::before{background:ButtonText}

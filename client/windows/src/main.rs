@@ -1,7 +1,9 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod browser;
+mod calendar_task;
 mod export;
+mod protected;
 mod shell;
 mod startup;
 mod updates;
