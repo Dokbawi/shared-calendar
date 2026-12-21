@@ -73,7 +73,7 @@ $env:Path = "$env:CARGO_HOME/bin;$mingwBin;$env:Path"
 ```powershell
 py -3.13 -B tests/windows/installer.py
 cargo test --locked --release --manifest-path client/windows/Cargo.toml
-dotnet run --file tools/windows/release.cs -- test https://calendar.invalid 0.6.0 --rust
+dotnet run --file tools/windows/release.cs -- test https://calendar.invalid 0.7.0 --rust
 $testExe = Read-Host '방금 만든 test 폴더의 windows/SharedCalendar.Desktop.exe 경로'
 py -3.13 -B tests/windows/controls.py $testExe
 # 창 복귀 시험은 미리보기 창을 잠시 앞으로 가져온다.
@@ -92,7 +92,11 @@ dotnet run --file tools/windows/release.cs -- init $origin
 발행할 때마다 같은 계정과 주소에서 Windows 버전을 올린다. 각 명령이 성공했는지 확인하고 다음 명령으로 넘어간다.
 
 ```powershell
-$version = '0.6.0'
+$version = '0.7.0'
+$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$PWD=calendar"
+$env:PathMap = "$PWD=calendar"
+$env:DebugType = 'None'
+$env:DebugSymbols = 'false'
 dotnet run --file tools/windows/release.cs -- build $origin $version --rust
 npm.cmd run cf:check
 npm.cmd run cf:test
@@ -113,7 +117,17 @@ py -3.13 -B tests/windows/setup.py "dist/windows-$version"
 
 ## Windows 월간 달력
 
-0.6.0 새 설치본은 Windows x64와 WebView2 Runtime을 사용한다. .NET Desktop Runtime은 구버전 실행기를 사용할 때만 필요하다. 새 PC에서 설치 프로그램을 실행하고 주소를 입력한 뒤 승인받는다. 같은 Windows 계정과 서버 주소에서 기존 설치본을 교체하면 달력의 WebView2 프로필과 `window.json`을 이어 쓴다. 새 앱은 처음 설치한 폴더의 기본 실행기를 유지하고 업데이트를 사용자별 폴더에서 검증한다. 오류가 나면 직전 정상 버전으로 돌아간다.
+### 바탕화면 위젯
+
+Windows 0.7.0부터 작업 표시줄 알림 영역의 달력 아이콘을 오른쪽 클릭하고 **바탕화면 위젯**을 선택한다. 처음에는 기존 일반 창을 유지한다.
+
+- 위젯으로 고정하면 상단 도구가 접히고 클릭이 달력 아래로 통과한다.
+- 일정을 편집하거나 위치·크기·불투명도를 바꾸려면 알림 영역의 달력 아이콘을 더블클릭하거나 **달력 편집**을 선택한다. 조정한 뒤 **위젯 복귀**로 다시 고정한다.
+- 일반 창으로 계속 쓰려면 메뉴의 **바탕화면 위젯** 체크를 끈다. 현재 Windows 바탕화면에 고정할 수 없을 때는 일반 창으로 돌아간다.
+
+### 달력 창 사용법
+
+0.7.0 새 설치본은 Windows x64와 WebView2 Runtime을 사용한다. .NET Desktop Runtime은 구버전 실행기를 사용할 때만 필요하다. 새 PC에서 설치 프로그램을 실행하고 주소를 입력한 뒤 승인받는다. 같은 Windows 계정과 서버 주소에서 기존 설치본을 교체하면 달력의 WebView2 프로필과 `window.json`을 이어 쓴다. 새 앱은 처음 설치한 폴더의 기본 실행기를 유지하고 업데이트를 사용자별 폴더에서 검증한다. 오류가 나면 직전 정상 버전으로 돌아간다.
 
 - 제작용 windows 폴더에서 `CALENDAR_ORIGIN`이 없으면 번들한 www 폴더의 예시 일정으로 시작한다. 설치 ZIP에는 예시 자료가 포함되지 않는다. 미리보기에서 바꾼 예시 일정은 앱을 종료하면 사라진다. 창의 위치·크기·불투명도는 다음 실행에 유지된다.
 - 실제 공유 달력은 아래 서버를 준비하고 Windows 앱을 시작할 때 같은 HTTPS 주소를 `CALENDAR_ORIGIN`에 지정한다. 이미 실행 중이면 알림 영역에서 앱을 종료한 뒤 다시 연다. 기기 연결 화면에 초대 링크를 붙여넣고 초대 방식에 따라 연결한다.

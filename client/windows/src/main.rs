@@ -251,20 +251,7 @@ fn run() -> Result<()> {
             return;
         };
         while WaitForSingleObject(event.0, INFINITE) == WAIT_OBJECT_0 {
-            let class = wide("SharedCalendarRustWindow");
-            let mut window = null_mut();
-            loop {
-                window = FindWindowExW(null_mut(), window, class.as_ptr(), null());
-                if window.is_null() {
-                    break;
-                }
-                let mut pid = 0;
-                GetWindowThreadProcessId(window, &mut pid);
-                if pid == std::process::id() {
-                    PostMessageW(window, WM_APP + 12, 0, 0);
-                    break;
-                }
-            }
+            shell::show_running();
         }
     });
     if unsafe { CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) } < 0 {

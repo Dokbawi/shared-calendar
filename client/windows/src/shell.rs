@@ -1,5 +1,6 @@
 mod chrome;
 mod layout;
+mod widget;
 
 use crate::{browser::Browser, Options};
 use chrome::{Chrome, Controls};
@@ -15,6 +16,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     RDW_ALLCHILDREN, RDW_INVALIDATE,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Controls::{
     InitCommonControlsEx, DRAWITEMSTRUCT, ICC_BAR_CLASSES, ICC_STANDARD_CLASSES,
     INITCOMMONCONTROLSEX,
@@ -38,6 +40,7 @@ const SHOW_FROM_TRAY: u32 = WM_APP + 12;
 const FOCUS_CHROME: u32 = WM_APP + 13;
 const FINISH_UPDATE: u32 = WM_APP + 14;
 const SAVE_TIMER: usize = 1;
+const DESKTOP_TIMER: usize = 2;
 const TBM_GETPOS: u32 = WM_USER;
 const EDIT_MENU: i32 = 201;
 const LOCK_MENU: i32 = 202;
@@ -46,6 +49,7 @@ const EXIT_MENU: i32 = 204;
 const STARTUP_MENU: i32 = 205;
 const ADDRESS_MENU: i32 = 206;
 const CALENDAR_TASK_MENU: i32 = 207;
+const WIDGET_MENU: i32 = 208;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,6 +75,10 @@ struct Window {
     dpi: Cell<u32>,
     opacity: Cell<i32>,
     click_through: Cell<bool>,
+    widget: Cell<bool>,
+    widget_host: Cell<HWND>,
+    switching_widget: Cell<bool>,
+    lost_desktop: Cell<bool>,
     active: Cell<bool>,
     closing: Cell<bool>,
     moving: Cell<bool>,
@@ -97,6 +105,10 @@ impl Window {
             dpi: Cell::new(96),
             opacity: Cell::new(saved.opacity),
             click_through: Cell::new(false),
+            widget: Cell::new(saved.widget),
+            widget_host: Cell::new(null_mut()),
+            switching_widget: Cell::new(false),
+            lost_desktop: Cell::new(false),
             active: Cell::new(false),
             closing: Cell::new(false),
             moving: Cell::new(false),
@@ -124,6 +136,10 @@ impl Window {
         self.layout();
         self.apply_style();
         self.add_tray();
+        if self.widget.get() && !self.attach_widget() {
+            // Retain the preference so a subsequent start can try again.
+            self.update_hide_label();
+        }
         unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         self.send_to_bottom();
         Ok(())
@@ -137,6 +153,7 @@ impl Window {
                 rect.bottom,
                 self.dpi.get(),
                 self.click_through.get(),
+                self.is_widget(),
             );
             self.changed_bounds();
             unsafe { InvalidateRect(self.hwnd.get(), null(), 0) };
@@ -180,11 +197,19 @@ impl Window {
 
     fn set_bounds(&self, bounds: Bounds) {
         unsafe {
+            let mut point = POINT {
+                x: bounds.x,
+                y: bounds.y,
+            };
+            let host = GetParent(self.hwnd.get());
+            if !host.is_null() && ScreenToClient(host, &mut point) == 0 {
+                return;
+            }
             SetWindowPos(
                 self.hwnd.get(),
                 null_mut(),
-                bounds.x,
-                bounds.y,
+                point.x,
+                point.y,
                 bounds.width,
                 bounds.height,
                 SWP_NOACTIVATE | SWP_NOZORDER,
@@ -204,13 +229,14 @@ impl Window {
     fn save(&self) {
         let hwnd = self.hwnd.get();
         unsafe { KillTimer(hwnd, SAVE_TIMER) };
-        if unsafe { IsIconic(hwnd) } != 0 {
+        if self.switching_widget.get() || unsafe { IsIconic(hwnd) } != 0 {
             return;
         }
         if let Some(bounds) = self.bounds() {
             let current = Layout {
                 bounds,
                 opacity: self.opacity.get(),
+                widget: self.widget.get(),
             };
             if current != self.saved.get() && current.save(&self.path).is_ok() {
                 self.saved.set(current);
@@ -223,7 +249,7 @@ impl Window {
         let locked = (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) as i32;
         unsafe {
             let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
-            let next = if self.click_through.get() {
+            let next = if self.click_through.get() || self.is_widget() {
                 style | locked
             } else {
                 style & !locked
@@ -237,6 +263,9 @@ impl Window {
     }
 
     fn send_to_bottom(&self) {
+        if self.is_widget() || self.switching_widget.get() {
+            return;
+        }
         unsafe {
             SetWindowPos(
                 self.hwnd.get(),
@@ -250,6 +279,138 @@ impl Window {
         }
     }
 
+    fn is_widget(&self) -> bool {
+        !self.widget_host.get().is_null()
+    }
+
+    fn update_hide_label(&self) {
+        chrome::set_text(
+            self.chrome.controls.get().hide,
+            if self.widget.get() {
+                "위젯 복귀"
+            } else {
+                "숨기기"
+            },
+        );
+    }
+
+    fn change_widget_parent(&self, host: HWND) -> bool {
+        let hwnd = self.hwnd.get();
+        let bounds = self.bounds().unwrap_or(self.saved.get().bounds);
+        let visible = self.visible();
+        self.switching_widget.set(true);
+        if visible {
+            unsafe { ShowWindow(hwnd, SW_HIDE) };
+        }
+        if widget::reparent(hwnd, host) {
+            self.widget_host.set(host);
+        } else {
+            // Return to a normal window if Explorer refused the attachment.
+            widget::reparent(hwnd, null_mut());
+            self.widget_host.set(null_mut());
+        }
+        self.apply_style();
+        self.set_bounds(bounds);
+        self.layout();
+        self.update_hide_label();
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                if self.is_widget() {
+                    HWND_TOP
+                } else {
+                    HWND_BOTTOM
+                },
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+            if self.is_widget() {
+                SetTimer(hwnd, DESKTOP_TIMER, 2500, None);
+            } else {
+                KillTimer(hwnd, DESKTOP_TIMER);
+            }
+            if visible {
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+        }
+        self.switching_widget.set(false);
+        if self.tray.get() {
+            unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.tray_icon()) };
+        }
+        self.widget_host.get() == host
+    }
+
+    fn attach_widget(&self) -> bool {
+        if !self.tray.get() {
+            return false;
+        }
+        let Some(host) = widget::desktop_host(self.hwnd.get()) else {
+            return false;
+        };
+        self.set_click_through(false);
+        self.active.set(false);
+        self.change_widget_parent(host)
+    }
+
+    fn restore_widget(&self) {
+        if !self.attach_widget() {
+            self.widget.set(false);
+            self.update_hide_label();
+            self.save();
+            unsafe {
+                MessageBoxW(
+                    self.hwnd.get(),
+                    w!("이 Windows 환경에서는 위젯을 바탕화면에 붙일 수 없어 일반 창으로 열었어요."),
+                    TITLE,
+                    MB_ICONINFORMATION,
+                );
+            }
+            return;
+        }
+        self.widget.set(true);
+        self.update_hide_label();
+        unsafe { ShowWindow(self.hwnd.get(), SW_SHOWNOACTIVATE) };
+        self.save();
+    }
+
+    fn toggle_widget(&self) {
+        if self.widget.get() {
+            self.widget.set(false);
+            if self.is_widget() {
+                self.change_widget_parent(null_mut());
+            }
+            self.update_hide_label();
+            unsafe { ShowWindow(self.hwnd.get(), SW_SHOWNOACTIVATE) };
+            self.save();
+        } else {
+            self.restore_widget();
+        }
+    }
+
+    fn check_widget_host(&self) {
+        let host = self.widget_host.get();
+        if host.is_null() {
+            return;
+        }
+        if unsafe { GetParent(self.hwnd.get()) != host }
+            || widget::desktop_host(self.hwnd.get()) != Some(host)
+        {
+            let bounds = self.saved.get().bounds;
+            self.change_widget_parent(null_mut());
+            self.set_bounds(layout::constrain(bounds, &layout::work_areas()));
+            self.add_tray();
+            unsafe { ShowWindow(self.hwnd.get(), SW_SHOWNOACTIVATE) };
+            if !self.attach_widget() {
+                self.widget.set(false);
+                self.update_hide_label();
+                self.save();
+            }
+        }
+    }
+
     fn tray_icon(&self) -> NOTIFYICONDATAW {
         let mut item = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -260,7 +421,9 @@ impl Window {
             hIcon: self.icon,
             ..Default::default()
         };
-        let tip = if self.click_through.get() {
+        let tip = if self.is_widget() {
+            "둘이 쓰는 달력 · 바탕화면 위젯"
+        } else if self.click_through.get() {
             "둘이 쓰는 달력 · 클릭 통과 중"
         } else {
             "둘이 쓰는 달력"
@@ -323,6 +486,9 @@ impl Window {
 
     fn show_from_tray(&self) {
         let hwnd = self.hwnd.get();
+        if self.is_widget() {
+            self.change_widget_parent(null_mut());
+        }
         self.recover_bounds();
         self.set_click_through(false);
         unsafe {
@@ -361,7 +527,13 @@ impl Window {
             AppendMenuW(menu, MF_STRING, EDIT_MENU as usize, w!("달력 편집"));
             AppendMenuW(
                 menu,
-                MF_STRING | if locked { MF_CHECKED } else { 0 },
+                MF_STRING
+                    | if self.is_widget() { MF_GRAYED } else { 0 }
+                    | if locked || self.is_widget() {
+                        MF_CHECKED
+                    } else {
+                        0
+                    },
                 LOCK_MENU as usize,
                 w!("클릭 통과"),
             );
@@ -374,6 +546,12 @@ impl Window {
                 } else {
                     w!("달력 표시")
                 },
+            );
+            AppendMenuW(
+                menu,
+                MF_STRING | if self.widget.get() { MF_CHECKED } else { 0 },
+                WIDGET_MENU as usize,
+                w!("바탕화면 위젯"),
             );
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             if self.path.parent().is_some_and(|p| p.ends_with("Desktop")) {
@@ -403,22 +581,52 @@ impl Window {
             }
             AppendMenuW(menu, MF_STRING, EXIT_MENU as usize, w!("종료"));
             let previous = GetForegroundWindow();
-            SetForegroundWindow(hwnd);
+            // The widget is a child of Explorer. Use a short-lived popup owned
+            // by this thread to receive menu focus while it's pinned.
+            let menu_owner = if self.is_widget() {
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW,
+                    w!("STATIC"),
+                    null(),
+                    WS_POPUP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    null_mut(),
+                    null_mut(),
+                    GetModuleHandleW(null()),
+                    null(),
+                )
+            } else {
+                hwnd
+            };
+            if menu_owner.is_null() {
+                DestroyMenu(menu);
+                return;
+            }
+            SetForegroundWindow(menu_owner);
             let choice = TrackPopupMenu(
                 menu,
                 TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
                 point.x,
                 point.y,
                 0,
-                hwnd,
+                menu_owner,
                 null(),
             );
             DestroyMenu(menu);
-            PostMessageW(hwnd, WM_NULL, 0, 0);
+            PostMessageW(menu_owner, WM_NULL, 0, 0);
+            if menu_owner != hwnd {
+                DestroyWindow(menu_owner);
+            }
             match choice {
                 EDIT_MENU => self.show_from_tray(),
                 LOCK_MENU => self.set_click_through(!locked),
                 VISIBILITY_MENU if self.visible() => self.hide(),
+                VISIBILITY_MENU if self.is_widget() => {
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                }
                 VISIBILITY_MENU => self.show_from_tray(),
                 STARTUP_MENU | ADDRESS_MENU => {
                     if let Some(app) = startup {
@@ -434,6 +642,7 @@ impl Window {
                 }
                 CALENDAR_TASK_MENU => crate::calendar_task::configure(hwnd),
                 EXIT_MENU => self.close(),
+                WIDGET_MENU => self.toggle_widget(),
                 _ => {}
             }
             if choice != EDIT_MENU
@@ -533,7 +742,7 @@ impl Window {
     }
 
     fn hit_test(&self, screen: LPARAM) -> LRESULT {
-        if self.click_through.get() {
+        if self.click_through.get() || self.is_widget() {
             return HTTRANSPARENT as LRESULT;
         }
         let mut point = unpack_point(screen);
@@ -578,7 +787,46 @@ impl Window {
     }
 }
 
+pub fn show_running() {
+    let find = |parent| unsafe {
+        let mut window = null_mut();
+        loop {
+            window = FindWindowExW(parent, window, CLASS, null());
+            if window.is_null() {
+                return false;
+            }
+            let mut pid = 0;
+            GetWindowThreadProcessId(window, &mut pid);
+            if pid == std::process::id() {
+                return PostMessageW(window, SHOW_FROM_TRAY, 0, 0) != 0;
+            }
+        }
+    };
+    unsafe {
+        let shell = GetShellWindow();
+        if find(null_mut()) || (!shell.is_null() && find(shell)) {
+            return;
+        }
+        let mut worker = null_mut();
+        loop {
+            worker = FindWindowExW(null_mut(), worker, w!("WorkerW"), null());
+            if worker.is_null() || find(worker) {
+                break;
+            }
+        }
+    }
+}
+
 pub fn run(options: Options) -> Result<(), String> {
+    if run_window(&options, true)? {
+        // Explorer can destroy child windows on restart. Open a regular window
+        // with the same profile and last saved geometry if this happens.
+        run_window(&options, false)?;
+    }
+    Ok(())
+}
+
+fn run_window(options: &Options, restore_widget: bool) -> Result<bool, String> {
     let instance = unsafe { GetModuleHandleW(null()) };
     if instance.is_null() {
         return Err(last_error("달력 앱 모듈을 찾을 수 없습니다"));
@@ -600,7 +848,8 @@ pub fn run(options: Options) -> Result<(), String> {
         }
     };
     let path = options.data.join("window.json");
-    let saved = Layout::restore(&path, &layout::work_areas());
+    let mut saved = Layout::restore(&path, &layout::work_areas());
+    saved.widget &= restore_widget;
     let window = Box::new(Window::new(path, saved, icon));
     let class = WNDCLASSEXW {
         cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -640,16 +889,17 @@ pub fn run(options: Options) -> Result<(), String> {
     }
     let result = window
         .configure(instance)
-        .and_then(|()| message_loop(&window, &options));
+        .and_then(|()| message_loop(&window, options));
     if !window.hwnd.get().is_null() {
         if window.tray.get() {
             unsafe { Shell_NotifyIconW(NIM_DELETE, &window.tray_icon()) };
         }
         window.save();
+        window.closing.set(true);
         unsafe { DestroyWindow(hwnd) };
     }
     unsafe { UnregisterClassW(CLASS, instance) };
-    result
+    result.map(|()| window.lost_desktop.get())
 }
 
 fn message_loop(window: &Window, options: &Options) -> Result<(), String> {
@@ -856,7 +1106,9 @@ unsafe extern "system" fn window_proc(
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
-        WM_MOUSEACTIVATE if window.click_through.get() => MA_NOACTIVATE as LRESULT,
+        WM_MOUSEACTIVATE if window.click_through.get() || window.is_widget() => {
+            MA_NOACTIVATE as LRESULT
+        }
         WM_HSCROLL if lparam as HWND == controls.opacity && !controls.opacity.is_null() => {
             let value = unsafe { SendMessageW(controls.opacity, TBM_GETPOS, 0, 0) } as i32;
             let opacity = value.clamp(MIN_OPACITY, 100);
@@ -871,9 +1123,18 @@ unsafe extern "system" fn window_proc(
             window.save();
             0
         }
+        WM_TIMER if wparam == DESKTOP_TIMER => {
+            window.check_widget_host();
+            0
+        }
+        WM_COMMAND if wparam == WIDGET_MENU as usize && lparam == 0 && window.tray.get() => {
+            window.toggle_widget();
+            0
+        }
         WM_COMMAND if (wparam >> 16) as u16 == BN_CLICKED as u16 => {
             match wparam as u16 {
                 chrome::CLICK_THROUGH => window.set_click_through(true),
+                chrome::HIDE if window.widget.get() => window.restore_widget(),
                 chrome::HIDE => window.hide(),
                 chrome::RETRY
                     if matches!(
@@ -940,6 +1201,11 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_NCDESTROY => {
+            if window.is_widget() && !window.closing.get() {
+                window.lost_desktop.set(true);
+                // Wake GetMessage even if the last window has just gone away.
+                unsafe { PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0) };
+            }
             window.closing.set(true);
             window.hwnd.set(null_mut());
             unsafe {

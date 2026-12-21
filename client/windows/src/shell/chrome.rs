@@ -206,12 +206,12 @@ impl Chrome {
         }
     }
 
-    pub fn layout(&self, width: i32, height: i32, dpi: u32, locked: bool) {
+    pub fn layout(&self, width: i32, height: i32, dpi: u32, locked: bool, widget: bool) {
         let s = |value| scale(value, dpi);
         let control_scale = (((width.max(0) * 96) / 360) as u32).min(dpi);
         let c = |value| scale(value, control_scale);
         let padding = s(6);
-        let header = s(32);
+        let header = if widget { padding } else { s(32) };
         let hide = width - padding - c(74);
         let lock_width = c(if locked { 104 } else { 74 });
         let lock = hide - c(3) - lock_width;
@@ -219,6 +219,15 @@ impl Chrome {
         let percent = opacity - c(4 + 86);
         self.drag_right.set(percent.max(0));
         let controls = self.controls.get();
+        for hwnd in [
+            controls.grip,
+            controls.percent,
+            controls.opacity,
+            controls.click_through,
+            controls.hide,
+        ] {
+            unsafe { ShowWindow(hwnd, if widget { SW_HIDE } else { SW_SHOWNOACTIVATE }) };
+        }
         let place = |hwnd: HWND, x, y, w: i32, h: i32| {
             if !hwnd.is_null() {
                 unsafe {

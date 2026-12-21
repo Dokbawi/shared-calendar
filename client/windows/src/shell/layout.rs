@@ -50,6 +50,12 @@ pub struct Layout {
     #[serde(flatten)]
     pub bounds: Bounds,
     pub opacity: i32,
+    #[serde(skip_serializing_if = "is_false")]
+    pub widget: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 #[derive(Clone, Copy)]
@@ -187,6 +193,7 @@ impl Layout {
             && (-65536..=65536).contains(&bounds.x)
             && (-65536..=65536).contains(&bounds.y);
         Self {
+            widget: saved.widget,
             bounds: constrain(
                 if valid_bounds {
                     bounds
@@ -267,6 +274,7 @@ mod tests {
             serde_json::from_str(r#"{"X":-1000,"Y":80,"Width":510,"Height":475,"Opacity":71}"#)
                 .unwrap();
         assert_eq!(legacy.bounds.x, -1000);
+        assert!(!legacy.widget);
         assert_eq!(serde_json::to_value(legacy).unwrap()["Opacity"], 71);
         assert_eq!(serde_json::to_value(legacy).unwrap()["Width"], 510);
         let primary = WorkArea {

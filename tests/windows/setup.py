@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as raw:
     assert f'OutFile "{setup}"' in source and read(run, name) is None
     script = tmp / "test.nsi"
     script.write_text(source, encoding="utf8")
-    invoke("makensis.exe", "/V2", "/INPUTCHARSET", "UTF8", f"/DRELEASE={release}", "/DVERSION=0.6.0", script)
+    invoke("makensis.exe", "/V2", "/INPUTCHARSET", "UTF8", f"/DRELEASE={release}", "/DVERSION=0.7.0", script)
     invoke(setup, "/S")
     command = f'"{app / "CalendarStart.exe"}" --startup'
     assert read(run, name) == command and read(uninstall, "InstallLocation") == str(app)
