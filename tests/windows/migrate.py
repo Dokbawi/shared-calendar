@@ -36,7 +36,7 @@ window.onunhandledrejection=e=>note('error-'+e.reason)
 const release = await (await fetch('/release.json')).json()
 const current = window.calendarDesktopVersion
 await note('version-'+current)
-if(current === '0.7.1'){
+if(current === '0.7.2'){
   const check = await send('check', release)
   if(check.ok && check.version===null && localStorage.getItem('fixture')==='old') await note('complete')
 } else if(current==='0.3.0'||current==='0.6.0'){
@@ -45,7 +45,7 @@ if(current === '0.7.1'){
   const denied = await send('check',invalid)
   const check = await send('check',release)
   if(check.blocked) note('recovered')
-  if(!denied.ok && check.ok && check.version==='0.7.1'){
+  if(!denied.ok && check.ok && check.version==='0.7.2'){
     const bytes = new Uint8Array(await (await fetch('/update.bin')).arrayBuffer())
     let text=''
     for(let i=0; i<bytes.length; i+=16384) text+=String.fromCharCode(...bytes.subarray(i,i+16384))
@@ -149,12 +149,12 @@ def panel_updates(work, site):
                 if not preparing:
                     if mode == "manual":
                         compare.wait_for(lambda: "/manual-ready" in lines(), "signed Windows update offered", proc)
-                        assert "/calendar-0.7.1" not in lines()
+                        assert "/calendar-0.7.2" not in lines()
                         compare.wait_for(lambda: click_update(old), "invoke Windows update button", proc)
-                    compare.wait_for(lambda: "/calendar-0.7.1" in lines(), "rendered calendar after relaunch", proc, 40)
+                    compare.wait_for(lambda: "/calendar-0.7.2" in lines(), "rendered calendar after relaunch", proc, 40)
                     current = compare.wait_for(lambda: calendar(proc), "visible 0.7 fixture", proc)
                     assert window_settings(current) == (geometry, 184)
-                    assert lines().index("/calendar-0.6.0") < lines().index("/calendar-0.7.1")
+                    assert lines().index("/calendar-0.6.0") < lines().index("/calendar-0.7.2")
                     compare.wait_for(
                         lambda: len(list(profile.rglob("active.json"))) == 1, "0.7 release committed", proc)
                 assert compare.post(old if preparing else current, 0x0010, 0, 0)
@@ -170,7 +170,7 @@ def panel_updates(work, site):
                             child.kill()
                     proc.kill()
                     proc.wait()
-        print(mode, "Windows 0.6.0 -> 0.7.1; same paired device, private entry visible, bounds and 72% opacity preserved", flush=True)
+        print(mode, "Windows 0.6.0 -> 0.7.2; same paired device, private entry visible, bounds and 72% opacity preserved", flush=True)
 
 
 def test(work, panel_only=False):
@@ -210,7 +210,7 @@ def test(work, panel_only=False):
     # Simulate one crash immediately after readiness. The previous signed host must
     # return, flag this version for manual retry and preserve the profile.
     change(native/"src/main.rs", "SetEvent(event.0);", '''SetEvent(event.0);
-        if VERSION=="0.7.1" && std::env::var_os("CRASH_ONCE").is_some()
+        if VERSION=="0.7.2" && std::env::var_os("CRASH_ONCE").is_some()
             && std::fs::File::create_new(options.data.join("simulated-crash")).is_ok(){
             std::process::exit(7);
         }''')
@@ -236,7 +236,7 @@ def test(work, panel_only=False):
         subprocess.run(args, cwd=work, check=True, timeout=240, **opts)
 
     run("dotnet", "run", "--file", "tools/windows/release.cs", "--", "test",
-        "https://calendar.invalid", "0.7.1", "--rust")
+        "https://calendar.invalid", "0.7.2", "--rust")
     target, = (work/"dist").glob("test-*")
     for name in ("release.json","update.bin"):
         shutil.copyfile(target/name, site/name)
@@ -244,8 +244,8 @@ def test(work, panel_only=False):
     if not panel_only:
         run("dotnet","publish",project,"-c","Release","-o","dotnet","-p:Version=0.3.0",
             "-p:DesktopUpdatePublicKey="+key)
-    change(native/"Cargo.toml",'version = "0.7.1"', 'version = "0.6.0"')
-    change(native/"Cargo.lock",'name = "shared-calendar"\nversion = "0.7.1"',
+    change(native/"Cargo.toml",'version = "0.7.2"', 'version = "0.6.0"')
+    change(native/"Cargo.lock",'name = "shared-calendar"\nversion = "0.7.2"',
            'name = "shared-calendar"\nversion = "0.6.0"')
     run("cargo","build","--release","--locked","--manifest-path",native/"Cargo.toml",
         env=dict(os.environ,CALENDAR_UPDATE_PUBLIC_KEY=key))
@@ -287,7 +287,7 @@ def test(work, panel_only=False):
         trace.write_text("")
         launch()
         assert "/complete" in trace.read_text() and "/version-"+version not in trace.read_text()
-        print(mode,"-> 0.7.1: signature, truncation rejection, profile and relaunch OK")
+        print(mode,"-> 0.7.2: signature, truncation rejection, profile and relaunch OK")
 
     # A directory in place of the active record prevents the actual atomic replace.
     # Keep the candidate alive until the launcher stops it. Don't retry on fallback.
@@ -309,7 +309,7 @@ def test(work, panel_only=False):
     trace.write_text("")
     launch()
     lines = trace.read_text().splitlines()
-    assert "/old-closed" in lines and "/version-0.7.1" not in lines
+    assert "/old-closed" in lines and "/version-0.7.2" not in lines
     print("Failed active.json commit: previous version restored and retained on relaunch")
     panel_updates(work, site)
 

@@ -16,6 +16,7 @@ const SS_CENTERIMAGE: u32 = 0x200;
 const INK: COLORREF = rgb(31, 58, 51);
 const CHROME: COLORREF = rgb(238, 246, 242);
 const BORDER: COLORREF = rgb(174, 196, 187);
+const WINDOW_BORDER: COLORREF = rgb(36, 88, 75);
 const GRIP_INK: COLORREF = rgb(108, 135, 125);
 
 pub const CLICK_THROUGH: u16 = 101;
@@ -132,6 +133,7 @@ pub struct Chrome {
     chrome_brush: HBRUSH,
     pressed_brush: HBRUSH,
     border_brush: HBRUSH,
+    window_border_brush: HBRUSH,
 }
 
 impl Chrome {
@@ -145,6 +147,7 @@ impl Chrome {
             chrome_brush: unsafe { CreateSolidBrush(CHROME) },
             pressed_brush: unsafe { CreateSolidBrush(rgb(223, 238, 229)) },
             border_brush: unsafe { CreateSolidBrush(BORDER) },
+            window_border_brush: unsafe { CreateSolidBrush(WINDOW_BORDER) },
         };
         chrome.read_contrast();
         chrome
@@ -321,8 +324,8 @@ impl Chrome {
                 let pen = CreatePen(PS_SOLID, 1, grip);
                 if !pen.is_null() {
                     let old = SelectObject(dc, pen);
-                    let x = right + scale(4, dpi);
-                    let y = bottom + scale(7, dpi);
+                    let x = right + scale(3, dpi);
+                    let y = bottom + scale(6, dpi);
                     for size in [3, 6, 9] {
                         let length = scale(size, dpi);
                         MoveToEx(dc, x - length, y, null_mut());
@@ -330,6 +333,18 @@ impl Chrome {
                     }
                     SelectObject(dc, old);
                     DeleteObject(pen);
+                }
+                let mut frame = RECT::default();
+                if GetClientRect(hwnd, &mut frame) != 0 {
+                    let brush = if self.high_contrast.get() {
+                        GetSysColorBrush(COLOR_BTNTEXT)
+                    } else {
+                        self.window_border_brush
+                    };
+                    for _ in 0..scale(2, dpi) {
+                        FrameRect(dc, &frame, brush);
+                        InflateRect(&mut frame, -1, -1);
+                    }
                 }
             }
             EndPaint(hwnd, &paint);
@@ -400,6 +415,7 @@ impl Drop for Chrome {
             self.chrome_brush,
             self.pressed_brush,
             self.border_brush,
+            self.window_border_brush,
         ] {
             if !handle.is_null() {
                 unsafe { DeleteObject(handle) };

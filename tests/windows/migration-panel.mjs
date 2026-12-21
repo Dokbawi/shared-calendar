@@ -56,9 +56,9 @@ const watch = setInterval(() => {
     trace('calendar-' + installed)
     markShown()
   }
-  if (preparing || installed === '0.7.1') {
+  if (preparing || installed === '0.7.2') {
     clearInterval(watch)
-  } else if (mode === 'manual' && document.getElementById('desktop-available')?.textContent === '0.7.1') {
+  } else if (mode === 'manual' && document.getElementById('desktop-available')?.textContent === '0.7.2') {
     document.getElementById('update-now').scrollIntoView({block:'center'})
     trace('manual-ready')
     clearInterval(watch)
