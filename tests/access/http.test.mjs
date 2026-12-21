@@ -69,6 +69,17 @@ test('HTTPS two-person access, single use, CSRF, owner checks, live revocation a
   assert.equal(user.role,'friend');
   assert.equal((await call('/api/invite',{target:'owner'},friend.cookie)).status,403);
   assert.equal((await call('/api/access',null,friend.cookie)).status,403);
+  const before=Date.now();
+  const extended=await admin('invite',{target:'friend',purpose:'device',durationMinutes:60});
+  assert.equal(extended.status,200);
+  assert.ok(extended.body.expires>=before+3_600_000&&extended.body.expires<=Date.now()+3_600_000);
+  const pendingDevice=await call('/api/request',{invite:extended.body.invite,deviceName:'추가 휴대폰'});
+  assert.equal(pendingDevice.status,200);
+  assert.equal(pendingDevice.body.expires,extended.body.expires);
+  const claimAge=Number(/Max-Age=(\d+)/.exec(pendingDevice.field)?.[1]);
+  assert.ok(claimAge>600&&claimAge<=3600);
+  assert.equal((await call('/api/claim',{pending:pendingDevice.body.pending},pendingDevice.cookie)).body.waiting,true);
+  assert.equal((await admin('cancel',{id:extended.body.id})).status,200);
   const importFile={action:'preview',text:'[2027-01-01]\n'+'-'.repeat(80)+'\n1. 가상 내보내기'};
   const importPath='/api/import/calendar-task';
   assert.equal((await call(importPath,importFile,friend.cookie)).status,403);

@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
 
-const INVITE_MS = 10 * 60 * 1000
+const MINUTE_MS = 60 * 1000
 const SESSION_MS = 90 * 24 * 60 * 60 * 1000
 export const sharedImportOwner = '@shared-import-owner'
 
@@ -171,10 +171,10 @@ export class Access {
     fail(410, '초대 대상의 등록 상태가 바뀌었습니다. 새 초대를 받아 주세요.')
   }
 
-  #newInvite(target, purpose, name, now, automatic = false) {
+  #newInvite(target, purpose, name, now, { automatic = false, durationMinutes = 10 } = {}) {
     const invite = token()
     const id = randomUUID()
-    const expires = now + INVITE_MS
+    const expires = now + durationMinutes * MINUTE_MS
     this.#sql.removeInviteByTarget.run(target)
     this.#sql.addInvite.run(target, purpose, id, name, expires, hash(invite), Number(automatic))
     return { id, invite, expires }
@@ -200,7 +200,7 @@ export class Access {
             AND author_id = ? AND updated_by = ?
         `).run(ownerId, ownerId, sharedImportOwner, sharedImportOwner)
       }
-      const { invite } = this.#newInvite('owner', 'device', name, now, true)
+      const { invite } = this.#newInvite('owner', 'device', name, now, { automatic: true })
       return { invite, recovery }
     })
   }
@@ -261,8 +261,11 @@ export class Access {
   invite(user, options) {
     return this.#write(now => {
       const owner = this.#owner(user, now)
-      const { target, purpose, name } = options ?? {}
+      const { target, purpose, name, durationMinutes = 10 } = options ?? {}
       if (purpose !== 'device' && purpose !== 'join') fail(400, '초대 용도를 선택해 주세요.')
+      if (durationMinutes !== 10 && (durationMinutes !== 60 || target !== 'friend' || purpose !== 'device')) {
+        fail(400, '1시간 초대는 기존 친구의 기기 추가에서만 선택할 수 있습니다.')
+      }
       if (target === 'owner') {
         if (purpose !== 'device') fail(400, '소유자 초대는 기기 추가에만 사용할 수 있습니다.')
         return this.#newInvite(target, purpose, owner.name, now)
@@ -276,7 +279,7 @@ export class Access {
         ? friend.name
         : label(name, '친구 이름을 80자 이내로 입력해 주세요.')
       if (friend && friendName !== friend.name) fail(409, '등록된 친구 이름을 바꿀 수 없습니다.')
-      return this.#newInvite(target, purpose, friendName, now)
+      return this.#newInvite(target, purpose, friendName, now, { durationMinutes })
     })
   }
 

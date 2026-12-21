@@ -167,7 +167,8 @@ export function calendarServer({db,tls,origin,holidays}){
           result=access.request(b.invite,b.deviceName);
           if(result.pending){
             // Keep the bearer secret in a host-only, script-inaccessible cookie.
-            res.setHeader('Set-Cookie','__Host-claim='+result.pending+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600');
+            const seconds=Math.max(0,Math.ceil((result.expires-Date.now())/1000));
+            res.setHeader('Set-Cookie','__Host-claim='+result.pending+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+seconds);
             result.pending=challenge(result.pending);
           }
         }
@@ -202,7 +203,7 @@ export function calendarServer({db,tls,origin,holidays}){
       }else{
         if(user.role!=='owner')fail(403,'소유자만 관리할 수 있어요.');
         switch(path){
-          case '/api/invite': result=access.invite(user,{target:b.target,name:b.name,purpose:b.purpose});break;
+          case '/api/invite': result=access.invite(user,{target:b.target,name:b.name,purpose:b.purpose,durationMinutes:b.durationMinutes});break;
           case '/api/cancel': access.cancel(user,b.id);break;
           case '/api/decide':
             if(typeof b.approve!=='boolean')fail(400,'승인 여부가 필요합니다.');

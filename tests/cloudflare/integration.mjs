@@ -24,6 +24,7 @@ function browser(call) {
   return {
     cookie,
     async api(path, body, status = 200, options = {}) {
+      const started = Date.now()
       const response = await call(path, {body, cookie: cookie(), ...options})
       assert.ok([status].flat().includes(response.status),
         path + ' returned ' + response.status + ', expected ' + status)
@@ -37,7 +38,13 @@ function browser(call) {
         }
         if (value) {
           assert.match(value, tokenPattern)
-          assert.ok(attributes.includes(name === '__Host-claim' ? 'Max-Age=600' : 'Max-Age=7776000'))
+          if (name === '__Host-claim') {
+            const age = Number(attributes.find(attribute => attribute.startsWith('Max-Age='))?.slice(8))
+            assert.ok(age >= Math.max(0, Math.ceil((result.expires - Date.now()) / 1000)))
+            assert.ok(age <= Math.ceil((result.expires - started) / 1000))
+          } else {
+            assert.ok(attributes.includes('Max-Age=7776000'))
+          }
           cookies.set(name, value)
         } else {
           assert.ok(attributes.includes('Max-Age=0'))
@@ -208,7 +215,8 @@ test('local Worker protects access, syncs two people and persists across restart
   }
   const request = (client, invite, deviceName, status) => client.api('/api/request', {invite, deviceName}, status)
   const claim = (client, pending, status) => client.api('/api/claim', {pending}, status)
-  const makeInvite = (purpose, status) => owner.api('/api/invite', {target: 'friend', purpose, name: 'Test Friend'}, status)
+  const makeInvite = (purpose, status, durationMinutes) => owner.api('/api/invite',
+    {target: 'friend', purpose, name: 'Test Friend', durationMinutes}, status)
   const decide = (id, code, status, client = owner) => client.api('/api/decide', {id, code, approve: true}, status)
 
   await start()
@@ -372,7 +380,10 @@ test('local Worker protects access, syncs two people and persists across restart
   await ownerStream.next('access')
   await friend.api('/api/events?members=1', undefined, 401)
   await friend.api('/api/stream', undefined, 401, {upgrade: true})
-  const replacementInvite = await makeInvite('device')
+  const beforeInvite = Date.now()
+  const replacementInvite = await makeInvite('device', 200, 60)
+  assert.ok(replacementInvite.expires >= beforeInvite + 3_600_000)
+  assert.ok(replacementInvite.expires <= Date.now() + 3_600_000)
   const replacementRequest = await request(replacement, replacementInvite.invite, 'Replacement Phone')
   await decide(replacementInvite.id, replacementRequest.code)
   assert.deepEqual(await claim(replacement, replacementRequest.pending), {connected: true})

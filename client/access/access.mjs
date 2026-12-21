@@ -137,6 +137,7 @@ async function dashboard(websocket){
     '<p class="shared-editing-status" id="shared-editing-status" role="status"></p></section>'+importPanel:'')+
    (owner?'<form id="invite" hidden><label>연결할 사람<select name="target"><option value="friend">친구</option><option value="owner">나</option></select></label>'+
     '<label>초대 용도<select name="purpose"><option value="join">친구 첫 참여</option><option value="device">기존 멤버의 기기 추가</option></select></label>'+
+    '<label id="invite-duration" hidden>초대 유효 시간<select name="durationMinutes" disabled><option value="10">10분</option><option value="60">1시간</option></select></label>'+
     '<label id="name">친구 이름<input name="name" maxlength="24" placeholder="첫 초대 시 입력"></label>'+
     '<p class="muted">같은 사람에게 재발급하면 기존 초대와 대기 요청이 취소됩니다. 내 기기용 링크는 친구에게 보내지 마세요.</p>'+
     '<button class="primary">일회용 초대 만들기</button></form>'+
@@ -253,9 +254,13 @@ async function start(invite=''){
 }
 function configureInvite(){
   const f=el('invite').elements;
-  const join=f.namedItem('target').value==='friend'&&!lastInfo?.friendName;
+  const friend=f.namedItem('target').value==='friend';
+  const join=friend&&!lastInfo?.friendName;
   f.purpose.value=join?'join':'device';
   for(const option of f.purpose.options)option.disabled=option.value!==f.purpose.value;
+  el('invite-duration').hidden=!friend||join;
+  f.durationMinutes.disabled=!friend||join;
+  f.durationMinutes.value='10';
   el('name').hidden=!join;
   f.namedItem('name').required=join;
   f.namedItem('name').value='';
@@ -280,7 +285,8 @@ app.addEventListener('submit',async e=>{
       app.innerHTML='<h1>새 복구 코드</h1><p>안전한 곳에 따로 보관하세요. 창을 닫으면 다시 볼 수 없습니다.</p><textarea readonly></textarea>'+button('보관했습니다','resume');
       app.querySelector('textarea').value=data.recovery;
     }else if(f.id==='invite'){
-      const data=await api('invite',{target:b.target,purpose:b.purpose,name:b.purpose==='join'?b.name.trim():undefined});
+      const data=await api('invite',{target:b.target,purpose:b.purpose,name:b.purpose==='join'?b.name.trim():undefined,
+        durationMinutes:b.durationMinutes===undefined?undefined:Number(b.durationMinutes)});
       f.hidden=true;
       el('issued').dataset.invite=data.id;
       el('issued').hidden=false;

@@ -123,6 +123,50 @@ test('invite purpose is required and agrees with the target and membership', t =
   assert.equal(access.user(approveAndClaim(access, owner, reconnecting)).memberId, friend.memberId)
 })
 
+test('only the owner can extend an existing friend device invite to one hour', t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { access, owner } = initialized(t)
+  const extraDevice = { target: 'friend', purpose: 'device' }
+  const hour = { ...extraDevice, durationMinutes: 60 }
+  const join = { target: 'friend', purpose: 'join', name: '친구' }
+  assert.throws(() => access.invite(owner, { ...join, durationMinutes: 60 }), { status: 400 })
+  assert.throws(() => access.invite(owner, { target: 'owner', purpose: 'device', durationMinutes: 60 }), { status: 400 })
+  assert.throws(() => access.invite(owner, hour), { status: 409 })
+  const initial = access.invite(owner, join)
+  assert.equal(initial.expires, now + 10 * MINUTE)
+  const firstDevice = access.request(initial.invite, '휴대폰')
+  const friend = access.user(approveAndClaim(access, owner, { ...firstDevice, id: initial.id }))
+  assert.throws(() => access.invite(friend, hour), { status: 403 })
+
+  const byDefault = access.invite(owner, extraDevice)
+  assert.equal(byDefault.expires, now + 10 * MINUTE)
+  for (const durationMinutes of [null, '60', 0, 90, 3600]) {
+    assert.throws(() => access.invite(owner, { ...extraDevice, durationMinutes }), { status: 400 })
+  }
+  assert.equal(access.info(owner).invites[0].id, byDefault.id)
+
+  const extended = access.invite(owner, hour)
+  assert.equal(extended.expires, now + 60 * MINUTE)
+  assert.throws(() => access.request(byDefault.invite, '교체된 초대'), { status: 410 })
+  now += 11 * MINUTE
+  const pending = access.request(extended.invite, '새 휴대폰')
+  assert.equal(pending.expires, extended.expires)
+  assert.throws(() => access.request(extended.invite, '재사용'), { status: 410 })
+  assert.deepEqual(access.claim(pending.pending), { waiting: true })
+  now = extended.expires - 1
+  assert.equal(access.user(approveAndClaim(access, owner, { ...pending, id: extended.id })).memberId, friend.memberId)
+
+  const expiring = access.invite(owner, hour)
+  now = expiring.expires
+  assert.throws(() => access.request(expiring.invite, '만료된 링크'), { status: 410 })
+  const deadline = access.invite(owner, hour)
+  const awaitingApproval = access.request(deadline.invite, '만료될 요청')
+  now = deadline.expires
+  assert.throws(() => access.decide(owner, deadline.id, true, awaitingApproval.code), { status: 410 })
+  assert.throws(() => access.claim(awaitingApproval.pending), { status: 410 })
+})
+
 test('legacy invitations preserve the original target and purpose on reopen', t => {
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())

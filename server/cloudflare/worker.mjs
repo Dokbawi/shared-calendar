@@ -228,7 +228,8 @@ export class CalendarRoom extends DurableObject {
     if(path==='/api/request'){
       result=this.access.request(body.invite,body.deviceName)
       if(result.pending) {
-        headers.append('Set-Cookie',sessionCookie('claim',result.pending,600))
+        const seconds=Math.max(0,Math.ceil((result.expires-Date.now())/1000))
+        headers.append('Set-Cookie',sessionCookie('claim',result.pending,seconds))
         result.pending=digest('claim:'+result.pending)
       }
     } else if(path==='/api/recover'){
