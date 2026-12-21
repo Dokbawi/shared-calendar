@@ -168,7 +168,44 @@ try{
   const blocked=third.waitForResponse(r=>new URL(r.url()).pathname==='/api/request')
   await third.getByRole('button',{name:'연결 요청'}).click()
   assert.equal((await blocked).status(),410)
+  const selfIssue=friend.getByRole('button',{name:'내 기기 간편 초대 만들기'})
+  await selfIssue.waitFor()
+  assert.equal(await friend.locator('#invite, #devices, #shared-editing, #requests').count(),0)
+  await selfIssue.tap()
+  const friendCard=friend.locator('#issued-quick')
+  await friendCard.waitFor()
+  await owner.locator('#active-quick').waitFor()
+  assert.ok(await selfIssue.isHidden())
+  assert.equal(await owner.locator('#link-quick, #pin-quick').count(),0)
+  const firstFriendLink=await friendCard.locator('#link-quick').inputValue()
+  const friendReplace=friend.getByRole('button',{name:'간편 초대 교체'})
+  friend.once('dialog',dialog=>dialog.dismiss())
+  await friendReplace.tap()
+  assert.equal(await friendCard.locator('#link-quick').inputValue(),firstFriendLink)
+  friend.once('dialog',dialog=>dialog.accept())
+  const friendReplacement=friend.waitForResponse(r=>new URL(r.url()).pathname==='/api/friend-invite' &&
+    r.request().method()==='POST' && r.request().postDataJSON().action==='replace')
+  await friendReplace.tap()
+  assert.equal((await friendReplacement).status(),200)
+  await friend.waitForFunction(previous=>document.querySelector('#link-quick')?.value !== previous,firstFriendLink)
+  await friendCard.getByRole('button',{name:'6자리 번호 보기'}).tap()
+  const selfPin=await friendCard.locator('#pin-quick').inputValue()
+  assert.match(selfPin,/^[0-9]{6}$/)
+  await third.getByLabel('초대 링크',{exact:true}).fill(await friendCard.locator('#link-quick').inputValue())
+  await third.getByLabel('간편 초대 6자리 번호').fill(selfPin)
+  await third.locator('#connect input[name=deviceName]').fill('친구 본인 추가')
+  await third.getByRole('button',{name:'연결 요청'}).tap()
+  await third.locator('.calendar-month-grid').waitFor()
+  assert.equal(await getFriendId(third),memberId)
+  assert.equal(await third.locator('#link-quick, #pin-quick, #devices').count(),0)
+  third.once('dialog',dialog=>dialog.accept())
+  await third.getByRole('button',{name:'간편 초대 해제'}).tap()
+  await owner.locator('#active-quick').waitFor({state:'hidden'})
+  await friendCard.waitFor({state:'hidden'})
+  await selfIssue.waitFor()
+  assert.equal(await getFriendId(third),memberId)
   await Promise.all([phone.close(),home.close(),third.close()])
+  console.log('Friend self-management: confirmed replacement, revocation by another friend device, live secret clearing and no owner controls OK')
   console.log('Persistent quick invite: hidden PIN, 320px paste, same link and PIN connects two devices, reload, and revocation OK')
   await owner.locator('#month-add').click()
   await owner.locator('[name=title]').fill('함께 보는 시험')
@@ -202,7 +239,7 @@ try{
   assert.ok(await friend.locator('[name=title]').isEnabled())
   await friend.locator('#schedule-cancel').click()
   assert.equal(await friend.getByText('나만 보는 시험').count(),0)
-  assert.equal(await friend.getByRole('button',{name:'기존 캘린더와 데이터 동기화'}).count(),0)
+  assert.equal(await friend.getByRole('button',{name:'전체 기간 가져오기'}).count(),0)
   assert.ok(await owner.locator('#sync-calendar-year').isHidden())
   await owner.evaluate(()=>{
     const bridge=new EventTarget()
@@ -217,7 +254,7 @@ try{
   owner.on('request',r=>{
     if(new URL(r.url()).pathname==='/api/import/calendar-task')uploads.push(r.postDataJSON().action)
   })
-  await owner.getByRole('button',{name:'기존 캘린더와 데이터 동기화'}).click()
+  await owner.getByRole('button',{name:'전체 기간 가져오기'}).click()
   const modal=owner.getByRole('dialog',{name:'기존 캘린더에서 일정 가져오기'})
   await modal.getByText('CalendarTask 화면에서 내보내기 → 텍스트 파일 → 항상으로 저장하세요.').waitFor()
   const file=modal.getByLabel('텍스트 파일')
@@ -246,6 +283,88 @@ try{
   assert.ok(await modal.getByRole('button',{name:'가져오기',exact:true}).isHidden())
   await modal.getByRole('button',{name:'닫기'}).click()
   console.log('CalendarTask dialog: bridge, invalid file, explicit upload, private save and duplicate preview OK')
+
+  const group=(date,titles)=>'['+date+']\n'+'-'.repeat(80)+'\n'+titles.map((title,i)=>(i+1)+'. '+title).join('\n')+'\n'
+  const firstTitle='전체 기간 복수 일정'
+  const firstGroup=group('2033-04-02',Array.from({length:760},(_,i)=>i<2?firstTitle:'첫째 '+i+'x'.repeat(178)))
+  const secondGroup=group('2032-02-02',Array.from({length:760},(_,i)=>'둘째 '+i+'y'.repeat(178)))
+  const large={name:'all-years.txt',mimeType:'text/plain',buffer:Buffer.from(firstGroup+secondGroup)}
+  assert.ok(large.buffer.byteLength>256*1024)
+  await owner.getByRole('button',{name:'전체 기간 가져오기'}).click()
+  const sentBefore=uploads.length
+  await file.setInputFiles({
+    name:'oversized-day.txt',mimeType:'text/plain',
+    buffer:Buffer.from(group('2032-01-01',Array.from({length:1501},(_,i)=>'과다 '+i))),
+  })
+  await modal.getByText(/2032-01-01 하루 일정이 처리 한도를 넘었어요/).waitFor()
+  assert.equal(uploads.length,sentBefore)
+  await file.setInputFiles(large)
+  await modal.getByText('기간 2032-02-02 ~ 2033-04-02 · 1520건').waitFor()
+  assert.equal(uploads.length,sentBefore)
+  assert.equal(await friend.evaluate(async()=>{
+    const denied=await fetch('/api/import/calendar-task',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'preview',text:'[2032-02-02]\n'+'-'.repeat(80)+'\n1. 차단'})})
+    return denied.status
+  }),403)
+
+  let pausePreview=true, failSave=true
+  const attempts=[]
+  const intercept=route=>{
+    const {action,text,visibility}=route.request().postDataJSON()
+    attempts.push({action,second:text.startsWith('[2032-02-02]'),visibility})
+    if (text.startsWith('[2032-02-02]')) {
+      if (action==='preview' && pausePreview){
+        pausePreview=false
+        return route.fulfill({status:429,json:{error:'가상 요청 제한'}})
+      }
+      if (action==='save' && failSave){
+        failSave=false
+        return route.fulfill({status:503,json:{error:'가상 중간 실패'}})
+      }
+    }
+    return route.continue()
+  }
+  const bulkRoute='**/api/import/calendar-task'
+  await owner.route(bulkRoute,intercept)
+  await modal.getByRole('button',{name:'서버에서 중복 확인'}).click()
+  await modal.getByText(/중복 확인 760건 확인.*1분 뒤/).waitFor()
+  await modal.getByRole('button',{name:'중복 확인 이어서'}).click()
+  await modal.getByText('전체 1520건 · 새 일정 1520건 · 중복 0건').waitFor()
+  await modal.getByLabel('새 일정 공개 범위').selectOption('shared')
+  await modal.getByRole('button',{name:'가져오기',exact:true}).click()
+  await modal.getByText(/저장 760건 확인.*새로 저장 760건.*같은 파일/).waitFor()
+  assert.ok(await modal.getByLabel('새 일정 공개 범위').isDisabled())
+  await modal.getByRole('button',{name:'가져오기 이어서'}).click()
+  await modal.getByText('가져온 일정 1520건 · 이미 옮긴 일정 0건').waitFor()
+  assert.deepEqual(attempts,[
+    {action:'preview',second:false,visibility:'private'},
+    {action:'preview',second:true,visibility:'private'},
+    {action:'preview',second:true,visibility:'private'},
+    {action:'save',second:false,visibility:'shared'},
+    {action:'save',second:true,visibility:'shared'},
+    {action:'save',second:true,visibility:'shared'},
+  ])
+  await owner.unroute(bulkRoute,intercept)
+  const imported=await friend.evaluate(async()=>(await(await fetch('/api/events')).json()).events)
+  const twins=imported.filter(event=>event.title===firstTitle)
+  assert.equal(twins.length,2)
+  assert.notEqual(twins[0].id,twins[1].id)
+  assert.equal(imported.filter(event=>event.date==='2032-02-02' || event.date==='2033-04-02').length,1520)
+  const edits=await friend.evaluate(async twins=>{
+    const mutate=async payload=>(await fetch('/api/events',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({...payload,requestId:crypto.randomUUID()})})).status
+    return [
+      await mutate({id:twins[0].id,version:twins[0].version,title:'가져온 일정 수정됨'}),
+      await mutate({id:twins[1].id,version:twins[1].version,action:'delete'}),
+    ]
+  },twins)
+  assert.deepEqual(edits,[200,200])
+  await file.setInputFiles(large)
+  await modal.getByRole('button',{name:'서버에서 중복 확인'}).click()
+  await modal.getByText('전체 1520건 · 새 일정 0건 · 중복 1520건').waitFor()
+  assert.ok(await modal.getByRole('button',{name:'가져오기',exact:true}).isHidden())
+  await modal.getByRole('button',{name:'닫기'}).click()
+  console.log('CalendarTask all years: 1520 entries, two batches, per-day upfront rejection, 429 and partial-save resume, shared duplicate twins, edit/delete replay and friend denial OK')
 
   const nativeScript = () => {
     const bridge = new EventTarget()
@@ -292,7 +411,7 @@ try{
 
   const sync=owner.getByRole('button',{name:'올해 일정 동기화'})
   const liveStatus=owner.locator('#calendar-import-live-status')
-  const fallback=owner.getByRole('button',{name:'파일로 가져오기'})
+  const fallback=owner.getByRole('button',{name:'전체 기간 가져오기'})
   await sync.waitFor()
   await fallback.click()
   await modal.waitFor()
@@ -342,8 +461,8 @@ try{
     [{ok:false,error:'unsupported'},/CalendarTask 버전을 확인할 수 없어요/],
     [{ok:true,year:year-1,text:yearText},/연도를 확인하지 못했어요/],
     [{ok:true,year,text:yearText.replace('['+year,'['+(year-1))},/연도를 확인하지 못했어요/],
-    [{ok:true,year,text:'X'.repeat(256*1024+1)},/기간을 나눈 파일로/],
-    [{ok:true,year,text:yearText+'\n'+Array.from({length:1500},(_,i)=>(i+2)+'. 테스트').join('\n')},/기간을 나눈 파일로/],
+    [{ok:true,year,text:'X'.repeat(256*1024+1)},/전체 기간 가져오기로/],
+    [{ok:true,year,text:yearText+'\n'+Array.from({length:1500},(_,i)=>(i+2)+'. 테스트').join('\n')},/전체 기간 가져오기로/],
     [{ok:true,year,text:''},/일정이 없어요/],
   ]) {
     await sync.click()

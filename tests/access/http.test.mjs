@@ -85,10 +85,28 @@ test('HTTPS two-person access, single use, CSRF, owner checks, live revocation a
   const legacy=await admin('invite',{target:'friend',purpose:'device',durationMinutes:60,quickDevice:'iphone'});
   assert.equal(legacy.status,409);
   assert.match(legacy.body.error,/업데이트/);
-  const shared=await admin('invite',quick);
-  assert.equal(shared.status,200);
-  assert.deepEqual((await admin('access')).body.quickInvite,{id:shared.body.id,name:user.name});
+  const create={action:'create'};
+  assert.equal((await call('/api/friend-invite')).status,401);
+  assert.equal((await call('/api/friend-invite',create)).status,401);
+  assert.equal((await admin('friend-invite',create)).status,403);
+  assert.equal((await call('/api/friend-invite',{...create,target:'owner'},friend.cookie)).status,400);
+  assert.deepEqual((await call('/api/friend-invite',null,friend.cookie)).body,{quickInvite:null});
+  const racesForLink=await Promise.all([1,2].map(()=>call('/api/friend-invite',create,friend.cookie)));
+  assert.deepEqual(racesForLink.map(item=>item.status).sort(),[200,409]);
+  const created=racesForLink.find(item=>item.status===200);
+  assert.deepEqual(Object.keys(created.body).sort(),['id','invite','pin']);
+  assert.deepEqual((await call('/api/friend-invite',null,friend.cookie)).body,{quickInvite:{id:created.body.id}});
+  assert.equal((await call('/api/cancel',{id:created.body.id},friend.cookie)).status,403);
+  assert.deepEqual((await admin('access')).body.quickInvite,{id:created.body.id,name:user.name});
   assert.equal((await admin('invite',quick)).status,409);
+  const replace={action:'replace',id:created.body.id};
+  const replacements=await Promise.all([1,2].map(()=>call('/api/friend-invite',replace,friend.cookie)));
+  assert.deepEqual(replacements.map(item=>item.status).sort(),[200,409]);
+  const shared=replacements.find(item=>item.status===200);
+  assert.notEqual(created.body.invite,shared.body.invite);
+  assert.equal((await call('/api/friend-invite',{action:'revoke',id:created.body.id},friend.cookie)).status,409);
+  assert.equal((await call('/api/request',{invite:created.body.invite,deviceName:'이전 링크',pin:created.body.pin})).status,410);
+  assert.deepEqual((await admin('access')).body.quickInvite,{id:shared.body.id,name:user.name});
   const connectQuick=(pin,deviceName)=>call('/api/request',{invite:shared.body.invite,deviceName,pin});
   assert.equal((await connectQuick(undefined,'번호 없음')).status,400);
   assert.equal((await connectQuick(shared.body.pin==='000000'?'000001':'000000','오류')).status,400);
@@ -102,8 +120,11 @@ test('HTTPS two-person access, single use, CSRF, owner checks, live revocation a
   }
   assert.notEqual(authorized.cookie,connectedHome.cookie);
   assert.deepEqual((await admin('access')).body.requests,[]);
-  assert.equal((await admin('cancel',{id:shared.body.id})).status,200);
+  assert.equal((await call('/api/revoke',{id:user.id},connectedHome.cookie)).status,403);
+  assert.equal((await call('/api/friend-invite',{action:'revoke',id:shared.body.id},connectedHome.cookie)).status,200);
+  assert.deepEqual((await call('/api/friend-invite',null,friend.cookie)).body,{quickInvite:null});
   assert.equal((await connectQuick(shared.body.pin,'해제된 링크')).status,410);
+  assert.equal((await call('/api/me',null,connectedHome.cookie)).body.user.memberId,user.memberId);
   // Keep the existing revocation assertions scoped to the initial friend device.
   for(const connection of [authorized,connectedHome]){
     const device=(await call('/api/me',null,connection.cookie)).body.user;

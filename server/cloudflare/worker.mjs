@@ -173,6 +173,7 @@ export class CalendarRoom extends DurableObject {
         const id=path.match(/^\/api\/events\/([^/]+)$/)?.[1]
         if(id) return json({event:this.events.detail(user,id)})
         if(path==='/api/access') return json(this.access.info(user))
+        if(path==='/api/friend-invite') return json(this.access.friendInviteInfo(user))
         if(path==='/api/holidays'){
           const year=Number(url.searchParams.get('year'))
           if(!Number.isInteger(year)||year<1900||year>2100) fail(400,'연도를 확인해 주세요.')
@@ -201,16 +202,26 @@ export class CalendarRoom extends DurableObject {
         if(this.events.setSharedEditing(user,body.sharedEditing)) this.notify('events')
         return json({sharedEditing:body.sharedEditing})
       }
+      if(path==='/api/friend-invite'){
+        this.limit(user.memberId+path,12)
+        const result=this.access.friendInvite(user,body)
+        this.notify('access')
+        this.notify('friend-invite')
+        return json(result)
+      }
       if(path==='/api/logout'){
         this.access.logout(user)
         this.notify('access')
         return json({},200,{'Set-Cookie':sessionCookie('dualcal','',0)})
       }
       if(user.role!=='owner') fail(403,'소유자만 관리할 수 있어요.')
-      let result
+      let result, quickChanged=false
       switch(path) {
-        case '/api/invite': result=this.access.invite(user,body); break
-        case '/api/cancel': this.access.cancel(user,body.id); break
+        case '/api/invite':
+          result=this.access.invite(user,body)
+          quickChanged=body.quick===true
+          break
+        case '/api/cancel': quickChanged=this.access.cancel(user,body.id); break
         case '/api/decide':
           if(typeof body.approve!=='boolean') fail(400,'승인 여부가 필요합니다.')
           this.access.decide(user,body.id,body.approve,body.code); break
@@ -219,9 +230,13 @@ export class CalendarRoom extends DurableObject {
         default: return missing()
       }
       this.notify('access')
+      if(quickChanged) this.notify('friend-invite')
       return json(result)
     } catch(error) {
-      if(error.inviteRemoved) this.notify('access')
+      if(error.inviteRemoved){
+        this.notify('access')
+        this.notify('friend-invite')
+      }
       return failure(error,url)
     }
   }
@@ -249,6 +264,7 @@ export class CalendarRoom extends DurableObject {
       result={connected:true,...(result.recovery?{recovery:result.recovery}:{})}
     }
     if(!result.waiting) this.notify('access')
+    if(path==='/api/recover') this.notify('friend-invite')
     return json(result,200,headers)
   }
   connect(request,user) {
@@ -281,7 +297,8 @@ export class CalendarRoom extends DurableObject {
           ws.send(JSON.stringify({type:'expired'}))
           ws.close(4001,'expired')
         } else if(type && (!memberId || device.memberId===memberId) &&
-                  (type!=='access' || device.role==='owner')) ws.send(JSON.stringify({type}))
+                  (type!=='access' || device.role==='owner') &&
+                  (type!=='friend-invite' || device.role==='friend')) ws.send(JSON.stringify({type}))
       } catch {ws.close(1011,'reconnect')}
     }
   }

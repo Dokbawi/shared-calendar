@@ -69,13 +69,14 @@ export function calendarServer({db,tls,origin,holidays}){
   if(url.origin!==origin || url.protocol!=='https:')throw Error('정확한 HTTPS 주소가 필요합니다.');
   const access=new Access(db), events=new Events(db), limit=limits(), streams=new Map();
   const members=db.prepare('SELECT id AS memberId, name FROM access_members ORDER BY role DESC');
-  function notify(changed=false){
+  function notify(changed=false,quickChanged=false){
     for(const [res,token] of streams){
       const user=access.user(token);
       if(!user){
         res.end('event: expired\ndata: {}\n\n');
         streams.delete(res);
       }else if(changed && user.role==='owner')res.write('event: access\ndata: {}\n\n');
+      else if(quickChanged && user.role==='friend')res.write('event: friend-invite\ndata: {}\n\n');
       else res.write(': keepalive\n\n');
     }
   }
@@ -128,6 +129,7 @@ export function calendarServer({db,tls,origin,holidays}){
         const eventId=path.match(/^\/api\/events\/([^/]+)$/)?.[1];
         if(eventId)return reply(200,{event:events.detail(user,eventId)});
         if(path==='/api/access')return reply(200,access.info(user));
+        if(path==='/api/friend-invite')return reply(200,access.friendInviteInfo(user));
         if(path==='/api/stream'){
           if([...streams.values()].filter(t=>t===token).length>=8)fail(429,'열린 창이 너무 많아요.');
           res.writeHead(200,{'Content-Type':'text/event-stream','X-Accel-Buffering':'no'});
@@ -184,7 +186,7 @@ export function calendarServer({db,tls,origin,holidays}){
           dispatch(access.user(result.session).memberId);
           result={connected:true,...(result.recovery?{recovery:result.recovery}:{})};
         }
-        if(!result.waiting)notify(true);
+        if(!result.waiting)notify(true,path==='/api/recover');
         return reply(200,result);
       }
       if(!user)fail(401,invalid);
@@ -197,14 +199,24 @@ export function calendarServer({db,tls,origin,holidays}){
         if(events.setSharedEditing(user,b.sharedEditing))dispatch(null,'events');
         return reply(200,{sharedEditing:b.sharedEditing});
       }
+      if(path==='/api/friend-invite'){
+        limit(user.memberId+path,12);
+        result=access.friendInvite(user,b);
+        notify(true,true);
+        return reply(200,result);
+      }
+      let quickChanged=false;
       if(path==='/api/logout'){
         access.logout(user);
         setSession(res);
       }else{
         if(user.role!=='owner')fail(403,'소유자만 관리할 수 있어요.');
         switch(path){
-          case '/api/invite': result=access.invite(user,{target:b.target,name:b.name,purpose:b.purpose,durationMinutes:b.durationMinutes,quick:b.quick,quickDevice:b.quickDevice,replaceQuickId:b.replaceQuickId});break;
-          case '/api/cancel': access.cancel(user,b.id);break;
+          case '/api/invite':
+            result=access.invite(user,{target:b.target,name:b.name,purpose:b.purpose,durationMinutes:b.durationMinutes,quick:b.quick,quickDevice:b.quickDevice,replaceQuickId:b.replaceQuickId});
+            quickChanged=b.quick===true;
+            break;
+          case '/api/cancel': quickChanged=access.cancel(user,b.id);break;
           case '/api/decide':
             if(typeof b.approve!=='boolean')fail(400,'승인 여부가 필요합니다.');
             access.decide(user,b.id,b.approve,b.code);break;
@@ -213,10 +225,10 @@ export function calendarServer({db,tls,origin,holidays}){
           default:fail(404,'찾을 수 없어요.');
         }
       }
-      notify(true);
+      notify(true,quickChanged);
       reply(200,result);
     }catch(e){
-      if(e.inviteRemoved)notify(true);
+      if(e.inviteRemoved)notify(true,true);
       if(res.headersSent)return res.end();
       if(Number.isInteger(e.status)&&e.status>=400&&e.status<500)return reply(e.status,{error:e.message});
       reply(500,{error:'처리할 수 없어요. 잠시 후 다시 시도해 주세요.'});

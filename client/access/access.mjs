@@ -156,14 +156,33 @@ function renderOwner(){
   el('removeFriend').hidden=!lastInfo.friendName;
   tick();
 }
+function renderFriendInvite(active){
+  const panel=el('friend-quick');
+  panel.hidden=false;
+  panel.innerHTML='<h2>내 기기 추가</h2>'+
+    (active?'<p>간편 초대를 사용 중이에요. 필요하면 새 링크와 번호로 교체하거나 초대를 해제할 수 있어요.</p>'+
+       '<div class="actions">'+button('간편 초대 교체','replace-quick',active.id)+
+       button('간편 초대 해제','revoke-quick',active.id)+'</div>'
+      :'<p>링크와 6자리 번호로 내 기기를 추가할 수 있어요.</p>'+
+       button('내 기기 간편 초대 만들기','create-friend-invite','','primary'));
+}
 async function refresh(){
-  if(me?.role!=='owner')return;
+  if(!me)return;
   const current=me, revision=++accessRefresh;
-  const data=await api('access');
+  const owner=current.role==='owner';
+  const data=await api(owner?'access':'friend-invite').catch(error=>{
+    if(!owner&&error.status===404)return null;
+    throw error;
+  });
+  if(!data)return;
   if(current!==me||revision!==accessRefresh)return;
   if(issuedQuick&&data.quickInvite?.id!==issuedQuick.id)clearQuick();
   if(JSON.stringify(lastInfo)===JSON.stringify(data))return;
   lastInfo=data;
+  if(!owner){
+    renderFriendInvite(data.quickInvite);
+    return;
+  }
   if(!data.invites.some(i=>String(i.id)===el('issued').dataset.invite)){
     el('issued').hidden=true;el('link').value='';
   }
@@ -199,9 +218,10 @@ async function dashboard(websocket){
     '<p id="active-quick-hint" class="muted" hidden>이미 간편 초대가 있어요. 기존 링크를 쓰거나 아래에서 교체하세요.</p>'+
     '<button class="primary" id="invite-submit">일회용 초대 만들기</button></form>'+
     '<section id="issued" class="approval" hidden><label>한 번만 사용하는 링크<textarea id="link" readonly rows="3"></textarea></label>'+button('초대 링크 복사','copy-link')+'</section>'+
-    '<section id="issued-quick" class="approval quick-issue" hidden></section>'+
     '<section id="active-quick" class="approval quick-issue" hidden></section>'+
     '<div id="requests"></div><div id="invites"></div><section class="line"><h2>연결된 기기</h2><ul class="devices" id="devices"></ul></section>':'')+
+    (owner?'':'<section id="friend-quick" class="approval quick-issue" hidden></section>')+
+    '<section id="issued-quick" class="approval quick-issue" hidden></section>'+
     '<div class="device-alert"><label>이 기기 미리 알림<select id="device-reminder"><option value="">끄기</option><option value="10">10분 전</option><option value="30">30분 전</option><option value="60">1시간 전</option></select></label><p class="muted" role="status" id="alert-status"></p></div>'+
     updatePanel+installGuide+
     '<footer class="line">'+button('이 기기 연결 끊기','logout')+(owner?'<button class="danger" id="removeFriend" data-action="remove" hidden>친구 연결 해제</button>':'')+'</footer></div></div>';
@@ -266,6 +286,7 @@ function openStream(current,websocket){
     if(type==='expired')return disconnect();
     if(type==='devices')notice('새 기기가 연결되었습니다. 본인이 아니면 소유자에게 알려 주세요.');
     if(type==='events')void schedule?.refresh();
+    if(type==='friend-invite')refresh().catch(e=>{if(active())notice(e.message)});
     if(type==='ready'||type==='access'){
       if(type==='ready'&&status.textContent==='서버에 다시 연결하고 있습니다.')notice();
       void schedule?.refresh();
@@ -286,7 +307,7 @@ function openStream(current,websocket){
     socket.onmessage=event=>receive(JSON.parse(event.data).type);
     socket.onclose=event=>event.code===4001?receive('expired'):reconnect();
   }else{
-    for(const type of ['ready','expired','devices','events','access'])
+    for(const type of ['ready','expired','devices','events','access','friend-invite'])
       socket.addEventListener(type,()=>receive(type));
     socket.onerror=reconnect;
   }
@@ -431,23 +452,36 @@ app.addEventListener('click',async e=>{
       notice('복사했습니다.');
     }else if(action==='close-quick'){
       clearQuick();
-      el('active-quick').querySelector('button')?.focus();
+      (el('active-quick')??el('friend-quick')).querySelector('button')?.focus();
+    }else if(action==='create-friend-invite'){
+      const current=me;
+      btn.disabled=true;
+      try{
+        const data=await api('friend-invite',{action:'create'});
+        if(current===me)showQuick(data);
+      }finally{
+        btn.disabled=false;
+        await refresh().catch(()=>{});
+      }
     }else if(action==='replace-quick'){
       if(!confirm('간편 초대를 교체할까요? 이전 링크와 번호로는 새 기기를 연결할 수 없어요.'))return;
       const current=me;
       btn.disabled=true;
       try{
-        const data=await api('invite',{target:'friend',purpose:'device',quick:true,replaceQuickId:id});
+        const data=current?.role==='friend'
+          ?await api('friend-invite',{action:'replace',id})
+          :await api('invite',{target:'friend',purpose:'device',quick:true,replaceQuickId:id});
         if(current===me)showQuick(data);
       }finally{
         btn.disabled=false;
         await refresh().catch(()=>{});
       }
     }else if(action==='revoke-quick'){
-      if(confirm('간편 초대를 해제할까요? 연결된 기기는 기기 목록에서 관리할 수 있어요.')){
+      if(confirm('간편 초대를 해제할까요? 이전 링크로 새 기기를 연결할 수 없고, 연결된 기기는 계속 사용할 수 있어요.')){
         btn.disabled=true;
         try{
-          await api('cancel',{id});
+          if(me?.role==='friend')await api('friend-invite',{action:'revoke',id});
+          else await api('cancel',{id});
           if(issuedQuick?.id===id)clearQuick();
         }finally{
           btn.disabled=false;

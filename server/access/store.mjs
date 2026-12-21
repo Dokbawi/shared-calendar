@@ -140,6 +140,7 @@ export class Access {
       quickInviteByHash: db.prepare('SELECT * FROM access_friend_invite WHERE invite_hash = ?'),
       countWrongPin: db.prepare('UPDATE access_friend_invite SET attempts = attempts + 1 WHERE id = ?'),
       removeQuickInvite: db.prepare('DELETE FROM access_friend_invite WHERE id = ?'),
+      removeMemberQuickInvite: db.prepare('DELETE FROM access_friend_invite WHERE id = ? AND member_id = ?'),
       clearQuickInvites: db.prepare('DELETE FROM access_friend_invite'),
       quickInvite: db.prepare(`
         SELECT q.id, m.name FROM access_friend_invite AS q
@@ -189,6 +190,17 @@ export class Access {
     }
     const device = this.#sql.deviceById.get(user.id, now)
     if (device?.role !== 'owner') fail(403, '소유자 기기를 다시 연결해 주세요.')
+    return device
+  }
+
+  #friend(user, now) {
+    if (user?.role !== 'friend' || typeof user.id !== 'string') {
+      fail(403, '등록된 친구 기기에서만 간편 초대를 관리할 수 있어요.')
+    }
+    const device = this.#sql.deviceById.get(user.id, now)
+    if (device?.role !== 'friend' || device.memberId !== user.memberId) {
+      fail(403, '친구 기기를 다시 연결해 주세요.')
+    }
     return device
   }
 
@@ -330,6 +342,31 @@ export class Access {
     }
   }
 
+  friendInviteInfo(user) {
+    this.#friend(user, Date.now())
+    const active = this.#sql.quickInvite.get()
+    return { quickInvite: active ? { id: active.id } : null }
+  }
+
+  friendInvite(user, options) {
+    return this.#write(now => {
+      const friend = this.#friend(user, now)
+      const { action, id } = options ?? {}
+      if (action === 'create' && Object.keys(options).length === 1) {
+        return this.#newQuickInvite(friend.memberId)
+      }
+      if ((action !== 'replace' && action !== 'revoke') ||
+          typeof id !== 'string' || Object.keys(options).length !== 2) {
+        fail(400, '관리할 간편 초대와 작업을 확인해 주세요.')
+      }
+      if (action === 'replace') return this.#newQuickInvite(friend.memberId, id)
+      if (!this.#sql.removeMemberQuickInvite.run(id, friend.memberId).changes) {
+        fail(409, '간편 초대 상태가 바뀌었어요. 새로 확인해 주세요.')
+      }
+      return {}
+    })
+  }
+
   invite(user, options) {
     return this.#write(now => {
       const owner = this.#owner(user, now)
@@ -365,12 +402,12 @@ export class Access {
   }
 
   cancel(user, id) {
-    this.#write(now => {
+    return this.#write(now => {
       this.#owner(user, now)
       if (typeof id !== 'string') fail(400, '취소할 초대를 선택해 주세요.')
-      if (!this.#sql.removeInviteById.run(id).changes && !this.#sql.removeQuickInvite.run(id).changes) {
-        fail(410, '초대가 이미 끝났습니다.')
-      }
+      if (this.#sql.removeInviteById.run(id).changes) return false
+      if (this.#sql.removeQuickInvite.run(id).changes) return true
+      fail(410, '초대가 이미 끝났습니다.')
     })
   }
 

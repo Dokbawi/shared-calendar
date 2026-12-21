@@ -34,3 +34,32 @@ export function parseCalendarTask(text, maxRows = Infinity) {
   if (!number || separator) throw Error('INCOMPLETE')
   return rows
 }
+
+
+export function splitCalendarTask(rows) {
+  const batches = []
+  const encoder = new TextEncoder()
+  let text = '', count = 0, bytes = 0
+  for (let start = 0; start < rows.length;) {
+    const date = rows[start].date
+    let end = start + 1
+    while (end < rows.length && rows[end].date === date) end++
+    const length = end - start
+    if (length > maxImportRows) throw Object.assign(Error('DATE_TOO_LARGE'), {date})
+    const group = '[' + date + ']\n' + '-'.repeat(80) + '\n' +
+      rows.slice(start, end).map((row, i) => (i + 1) + '. ' + row.title + '\n').join('')
+    const size = encoder.encode(group).byteLength
+    if (size > maxImportBytes) throw Object.assign(Error('DATE_TOO_LARGE'), {date})
+    if (count + length > maxImportRows || bytes + size > maxImportBytes) {
+      batches.push({text, count})
+      text = ''
+      count = bytes = 0
+    }
+    text += group
+    count += length
+    bytes += size
+    start = end
+  }
+  if (count) batches.push({text, count})
+  return batches
+}

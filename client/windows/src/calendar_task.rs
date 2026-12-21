@@ -7,7 +7,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     os::windows::{fs::OpenOptionsExt, process::CommandExt},
     path::PathBuf,
-    process::{Command, Stdio},
+    process::{ChildStdin, ChildStdout, Command, Stdio},
     sync::mpsc,
     time::Duration,
 };
@@ -21,9 +21,11 @@ use windows_sys::Win32::{
 type Result<T> = std::result::Result<T, &'static str>;
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_ROWS: usize = 1500;
-// Pin the vendor-signed 3.34.328.9898 plugin, never the older unsigned copy.
-// Recheck the read protocol and signature before adding a new helper build.
-const HELPER_SHA256: &str = "015E52A1DD9AD02507854970E877E40B2ABB9E74C6254C4091C08499454A5DFE";
+// Only run the vendor-signed builds checked for the read protocol.
+const HELPER_SHA256: &[&str] = &[
+    "015E52A1DD9AD02507854970E877E40B2ABB9E74C6254C4091C08499454A5DFE", // 3.34.328.9898
+    "A2AE9430709CB25BE368BB2F953CB88DB3869855B74E4EB729205B774B50565A", // 3.34.332.9966
+];
 
 pub fn request_id<'a>(origin: &str, uri: &'a str) -> Option<&'a str> {
     let id = uri
@@ -242,7 +244,7 @@ fn export_title(line: &Value) -> Result<String> {
     Ok(plain)
 }
 
-fn query(target: u16) -> Result<String> {
+fn verified_helper() -> Result<(Command, fs::File)> {
     let dir = PathBuf::from(env::var_os("APPDATA").ok_or("unavailable")?)
         .join("CalendarTask/app/dkappaimcp");
     let path = dir.join("desktopcal-mcp.exe");
@@ -260,30 +262,45 @@ fn query(target: u16) -> Result<String> {
     let mut hasher = Sha256::new();
     std::io::copy(&mut Read::by_ref(&mut file).take(1024 * 1024), &mut hasher)
         .map_err(|_| "unavailable")?;
-    if format!("{:X}", hasher.finalize()) != HELPER_SHA256 {
+    if !HELPER_SHA256.contains(&format!("{:X}", hasher.finalize()).as_str()) {
         return Err("unsupported");
     }
-    let mut child = Command::new(&path)
+    let mut command = Command::new(&path);
+    command
         .creation_flags(0x08000000)
         .current_dir(dir)
         .env_remove("CALENDAR_ORIGIN")
-        .env(TOKEN_ENV, credential()?)
+        .env_remove(TOKEN_ENV)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "unavailable")?;
+        .stderr(Stdio::null());
+    // Keep the verified executable locked against replacement while it runs.
+    Ok((command, file))
+}
+
+fn query(target: u16) -> Result<String> {
+    let (mut command, _verified_file) = verified_helper()?;
+    command.env(TOKEN_ENV, credential()?);
+    run_helper(command, Duration::from_secs(120), move |input, output| {
+        scan(target, input, output)
+    })
+}
+
+fn run_helper<T: Send + 'static>(
+    mut command: Command,
+    timeout: Duration,
+    read: impl FnOnce(ChildStdin, BufReader<ChildStdout>) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let mut child = command.spawn().map_err(|_| "unavailable")?;
     let input = child.stdin.take().unwrap();
     let output = child.stdout.take().unwrap();
     let (send, receive) = mpsc::channel();
     let worker = std::thread::Builder::new().spawn(move || {
-        let result = scan(target, input, BufReader::new(output));
+        let result = read(input, BufReader::new(output));
         let _ = send.send(result);
     });
     let result = match worker {
-        Ok(_) => receive
-            .recv_timeout(Duration::from_secs(120))
-            .unwrap_or(Err("timeout")),
+        Ok(_) => receive.recv_timeout(timeout).unwrap_or(Err("timeout")),
         Err(_) => Err("failed"),
     };
     let _ = child.kill();
@@ -339,12 +356,7 @@ impl<W: Write, R: BufRead> Rpc<W, R> {
     }
 }
 
-fn scan(target: u16, input: impl Write, output: impl BufRead) -> Result<String> {
-    let mut rpc = Rpc {
-        input,
-        output,
-        id: 0,
-    };
+fn initialize(rpc: &mut Rpc<impl Write, impl BufRead>) -> Result<()> {
     let hello = rpc.request(
         "initialize",
         json!({
@@ -355,7 +367,16 @@ fn scan(target: u16, input: impl Write, output: impl BufRead) -> Result<String> 
     if hello["serverInfo"]["name"] != "CalendarTask" {
         return Err("unsupported");
     }
-    rpc.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+    rpc.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+}
+
+fn scan(target: u16, input: impl Write, output: impl BufRead) -> Result<String> {
+    let mut rpc = Rpc {
+        input,
+        output,
+        id: 0,
+    };
+    initialize(&mut rpc)?;
     let calendar = rpc.read("calendar_list", json!({}))?;
     let id = current(&calendar)?;
     let mut text = String::new();
@@ -583,6 +604,32 @@ mod tests {
             "[+]보존"
         );
     }
+    #[test]
+    #[ignore = "Requires an installed, pinned CalendarTask helper. Queries tool metadata without credentials."]
+    fn installed_tool_metadata() {
+        let (command, _verified_file) = verified_helper().unwrap();
+        let list = run_helper(command, Duration::from_secs(10), |input, output| {
+            let mut rpc = Rpc {
+                input,
+                output,
+                id: 0,
+            };
+            initialize(&mut rpc)?;
+            rpc.request("tools/list", json!({}))
+        })
+        .unwrap();
+        let tools = list["tools"].as_array().unwrap();
+        let schema =
+            |name: &str| &tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"];
+        assert_eq!(schema("items_get")["required"], json!(["date"]));
+        assert_eq!(schema("items_get")["properties"]["date"]["type"], "string");
+        assert_eq!(schema("calendar_list")["properties"], json!({}));
+        println!(
+            "Installed CalendarTask helper listed {} tools without credentials",
+            tools.len()
+        );
+    }
+
     #[test]
     #[ignore = "Local CalendarTask integration. Reads this year's grid but never prints or sends its contents."]
     fn installed_read_only() {

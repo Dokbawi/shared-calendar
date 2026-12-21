@@ -319,9 +319,31 @@ test('local Worker protects access, syncs two people and persists across restart
 
   const quickOptions = {target:'friend', purpose:'device', quick:true}
   await owner.api('/api/invite',{target:'friend',purpose:'device',durationMinutes:60,quickDevice:'iphone'},409)
-  const issued = await owner.api('/api/invite', quickOptions)
+  const createQuick = {action:'create'}
+  await anonymous.api('/api/friend-invite', createQuick, 401)
+  await owner.api('/api/friend-invite', createQuick, 403)
+  await friend.api('/api/friend-invite',{...createQuick,target:'owner'},400)
+  await friend.api('/api/friend-invite',{action:'revoke'},400)
+  assert.deepEqual(await friend.api('/api/friend-invite'),{quickInvite:null})
+  const createdQuick = await friend.api('/api/friend-invite', createQuick)
   await ownerStream.next('access')
+  await friendStream.next('friend-invite')
+  assert.deepEqual(Object.keys(createdQuick).sort(),['id','invite','pin'])
+  assert.deepEqual(await friend.api('/api/friend-invite'),{quickInvite:{id:createdQuick.id}})
   await owner.api('/api/invite', quickOptions, 409)
+  await friend.api('/api/friend-invite', createQuick, 409)
+  await friend.api('/api/cancel',{id:createdQuick.id},403)
+  const replaceQuick={action:'replace',id:createdQuick.id}
+  const swaps=await Promise.all([1,2].map(()=>friend.api('/api/friend-invite',replaceQuick,[200,409])))
+  assert.equal(swaps.filter(result=>Boolean(result.id)).length,1)
+  const issued=swaps.find(result=>result.id)
+  assert.deepEqual(Object.keys(issued).sort(),['id','invite','pin'])
+  assert.notEqual(issued.invite,createdQuick.invite)
+  await ownerStream.next('access')
+  await friendStream.next('friend-invite')
+  await friend.api('/api/friend-invite',{action:'revoke',id:createdQuick.id},409)
+  await anonymous.api('/api/request',{invite:createdQuick.invite,pin:createdQuick.pin,deviceName:'Replaced'},410,
+    {headers:{'CF-Connecting-IP':'192.0.2.12'}})
   const newPhone = browser(call)
   const newHome = browser(call)
   const redeem = (client, deviceName, pin, status = 200) => client.api('/api/request',
@@ -340,10 +362,14 @@ test('local Worker protects access, syncs two people and persists across restart
   await friendStream.next('devices')
   assert.deepEqual((await owner.api('/api/access')).invites,[])
   assert.equal((await owner.api('/api/access')).quickInvite.id,issued.id)
-  await owner.api('/api/cancel',{id:issued.id})
+  await newHome.api('/api/revoke',{id:friendUser.id},403)
+  await newHome.api('/api/friend-invite',{action:'revoke',id:issued.id})
   await ownerStream.next('access')
+  await friendStream.next('friend-invite')
+  assert.deepEqual(await friend.api('/api/friend-invite'),{quickInvite:null})
   await redeem(anonymous,'Invite revoked',issued.pin,410)
   assert.equal((await owner.api('/api/access')).quickInvite,null)
+  assert.equal((await who(newHome)).memberId,friendUser.memberId)
 
   assert.equal(friendOnly.authorId,friendUser.memberId)
   assert.equal(friendOnly.updatedBy,friendUser.memberId)
@@ -363,7 +389,7 @@ test('local Worker protects access, syncs two people and persists across restart
     await friendStream.next('events')
   }
   await ownerStream.quiet()
-  t.diagnostic('Persistent quick invite, wrong PIN rejection, admin revocation and one private identity across three friend devices')
+  t.diagnostic('Friend invite create, concurrent replacement, stale revocation refusal and live cancellation without unlinking existing devices')
 
   const create = {date, title: 'Shared plan', requestId: randomUUID()}
   const [created, duplicate] = await Promise.all([save(owner, create), save(owner, create)])

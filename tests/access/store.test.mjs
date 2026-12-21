@@ -268,6 +268,58 @@ test('persistent invitations are invalidated by friend removal, owner recovery, 
   assert.throws(() => access.request(beforeReset.invite, '복원 전', beforeReset.pin), { status: 410 })
 })
 
+test('a live friend device can manage only its existing member’s single quick invite', t => {
+  const { access, owner } = initialized(t)
+  const join = inviteAndRequest(access, owner, 'friend', 'join', '친구', '사무실 PC')
+  const friend = access.user(approveAndClaim(access, owner, join))
+  const create = { action: 'create' }
+  assert.throws(() => access.friendInvite(owner, create), { status: 403 })
+  assert.throws(() => access.friendInviteInfo(owner), { status: 403 })
+  for (const options of [
+    null, { action: 'replace' }, { action: 'revoke' }, { ...create, target: 'owner' },
+    { ...create, purpose: 'join' }, { ...create, memberId: owner.memberId },
+  ]) assert.throws(() => access.friendInvite(friend, options), { status: 400 })
+
+  assert.deepEqual(access.friendInviteInfo(friend), { quickInvite: null })
+  const ordinary = access.invite(owner, { target: 'owner', purpose: 'device' })
+  const issued = access.friendInvite(friend, create)
+  assert.deepEqual(Object.keys(issued).sort(), ['id', 'invite', 'pin'])
+  assert.deepEqual(access.friendInviteInfo(friend), { quickInvite: { id: issued.id } })
+  assert.deepEqual(access.info(owner).invites.map(row => row.id), [ordinary.id])
+  assert.throws(() => access.friendInvite(friend, create), { status: 409 })
+  assert.throws(() => access.invite(owner, quick), { status: 409 })
+  assert.throws(() => access.cancel(friend, issued.id), { status: 403 })
+  const phone = access.user(access.request(issued.invite, '친구 휴대폰', issued.pin).session)
+  assert.equal(phone.memberId, friend.memberId)
+  assert.equal(phone.role, 'friend')
+  access.cancel(owner, issued.id)
+  const ownerIssued = access.invite(owner, quick)
+  assert.deepEqual(access.friendInviteInfo(friend), { quickInvite: { id: ownerIssued.id } })
+  assert.throws(() => access.friendInvite(phone, create), { status: 409 })
+  const replace = { action: 'replace', id: ownerIssued.id }
+  const revoke = { action: 'revoke', id: ownerIssued.id }
+  for (const options of [replace, revoke]) {
+    assert.throws(() => access.friendInvite(owner, options), { status: 403 })
+    assert.throws(() => access.friendInvite(friend, { ...options, target: 'owner' }), { status: 400 })
+    assert.throws(() => access.friendInvite(phone, { ...options, id: ordinary.id }), { status: 409 })
+  }
+  const replaced = access.friendInvite(phone, replace)
+  assert.deepEqual(access.friendInviteInfo(friend), { quickInvite: { id: replaced.id } })
+  assert.deepEqual(access.info(owner).quickInvite, { id: replaced.id, name: friend.name })
+  assert.throws(() => access.request(ownerIssued.invite, '이전 링크', ownerIssued.pin), { status: 410 })
+  assert.throws(() => access.friendInvite(friend, replace), { status: 409 })
+  assert.throws(() => access.friendInvite(friend, revoke), { status: 409 })
+  assert.throws(() => access.revoke(friend, phone.id), { status: 403 })
+  assert.deepEqual(access.friendInvite(friend, { ...revoke, id: replaced.id }), {})
+  assert.deepEqual(access.friendInviteInfo(phone), { quickInvite: null })
+  assert.deepEqual(access.info(owner).invites.map(row => row.id), [ordinary.id])
+  assert.throws(() => access.request(replaced.invite, '해제된 링크', replaced.pin), { status: 410 })
+  access.revoke(owner, friend.id)
+  assert.throws(() => access.friendInviteInfo(friend), { status: 403 })
+  assert.throws(() => access.friendInvite(friend, create), { status: 403 })
+  assert.equal(access.device(phone.id).memberId, friend.memberId)
+})
+
 test('the prior temporary links expire during migration while all signed-in devices are preserved', t => {
   const { access, db, owner, session } = initialized(t)
   const friendSession = approveAndClaim(access, owner, inviteAndRequest(access, owner, 'friend', 'join', '친구', 'PC'))

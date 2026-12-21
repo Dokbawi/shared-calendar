@@ -1,27 +1,25 @@
-import {maxImportBytes, maxImportRows, parseCalendarTask} from './calendar-task.mjs'
+import {maxImportBytes, maxImportRows, parseCalendarTask, splitCalendarTask} from './calendar-task.mjs'
 import {today} from '../dates/index.mjs'
 
 export const importPanel = `
 <section class="line">
-  <div id="calendar-import-live" hidden>
-    <p id="calendar-import-live-help" class="muted"></p>
-    <div class="calendar-import-buttons">
-      <button class="primary" type="button" id="sync-calendar-year" aria-describedby="calendar-import-live-help">올해 일정 동기화</button>
-      <button type="button" id="open-calendar-import-alternative">파일로 가져오기</button>
-    </div>
-    <p id="calendar-import-live-status" role="status"></p>
+  <p id="calendar-import-live-help" class="muted" hidden></p>
+  <div class="calendar-import-buttons">
+    <button class="primary" type="button" id="sync-calendar-year" aria-describedby="calendar-import-live-help" hidden>올해 일정 동기화</button>
+    <button type="button" id="open-calendar-import">전체 기간 가져오기</button>
   </div>
-  <button type="button" id="open-calendar-import">기존 캘린더와 데이터 동기화</button>
+  <p id="calendar-import-live-status" role="status"></p>
 </section>
 <dialog id="calendar-import" class="calendar-import" aria-labelledby="calendar-import-title">
   <h2 id="calendar-import-title">기존 캘린더에서 일정 가져오기</h2>
-  <p class="muted">CalendarTask에서 이 달력으로 새 항목만 추가합니다.</p>
+  <p class="muted">내보낸 파일에 있는 모든 연도를 확인하고 아직 가져오지 않은 일정만 추가합니다.</p>
   <ol class="muted">
     <li>CalendarTask에서 <strong>내보내기 → 텍스트 파일 → 항상</strong>을 선택한 뒤 저장하세요.</li>
     <li>방금 내보낸 .txt 파일을 선택하고 중복을 확인하세요.</li>
   </ol>
   <p class="muted" id="calendar-export-status" role="status"></p>
   <label>텍스트 파일<input type="file" id="calendar-import-file" accept=".txt,text/plain"></label>
+  <p id="calendar-import-summary" role="status"></p>
   <p class="muted" id="calendar-import-privacy">중복을 확인하면 파일 내용을 이 달력 서버로 보내 기존 일정과 비교합니다. 확인만으로는 일정이 저장되지 않습니다.</p>
   <button type="button" id="calendar-import-preview" aria-describedby="calendar-import-privacy" disabled>서버에서 중복 확인</button>
   <label id="calendar-import-scope" hidden>새 일정 공개 범위
@@ -76,7 +74,7 @@ const liveErrors = {
   cancelled: 'CalendarTask 일정 읽기를 취소했어요. 원할 때 다시 시도할 수 있어요.',
   busy: 'CalendarTask에서 이전 요청을 처리하고 있어요. 잠시 후 다시 눌러 주세요.',
   timeout: 'CalendarTask 응답이 늦어요. 다시 시도하거나 파일로 가져와 주세요.',
-  limit: '일정이 너무 많거나 내용이 너무 커요. 기간을 나눈 파일로 가져와 주세요.',
+  limit: '일정이 너무 많거나 내용이 너무 커요. 전체 기간 가져오기로 내보낸 파일을 선택해 주세요.',
   format: '일정 형식이나 연도를 확인하지 못했어요. 다시 시도하거나 파일로 가져와 주세요.',
   changed: '읽는 중에 CalendarTask의 달력이 바뀌었어요. 원하는 달력을 선택한 뒤 다시 시도하세요.',
   failed: 'CalendarTask 일정을 읽지 못했어요. 다시 시도하거나 파일로 가져와 주세요.',
@@ -120,7 +118,7 @@ function mountLiveImport(root, bridge, lifetime, api, onSaved) {
   let pending = false
   if (!bridge) return () => pending
   const button = root.querySelector('#sync-calendar-year')
-  const file = root.querySelector('#open-calendar-import-alternative')
+  const file = root.querySelector('#open-calendar-import')
   const help = root.querySelector('#calendar-import-live-help')
   const status = root.querySelector('#calendar-import-live-status')
   const currentYear = () => Number(today().slice(0,4))
@@ -130,8 +128,8 @@ function mountLiveImport(root, bridge, lifetime, api, onSaved) {
     help.textContent = year + '년 1월 1일~12월 31일 일정을 CalendarTask에서 이 달력으로만 가져와 두 사람의 공유 일정으로 바로 저장해요. 원본의 날짜나 문구가 바뀌면 새 일정으로 추가될 수 있어요.'
   }
   showYear(currentYear())
-  root.querySelector('#calendar-import-live').hidden = false
-  root.querySelector('#open-calendar-import').hidden = true
+  help.hidden = false
+  button.hidden = false
   const active = () => !lifetime.aborted && root.isConnected
   const failure = code => Object.hasOwn(liveErrors, code) ? liveErrors[code] : liveErrors.failed
   button.addEventListener('click', async event => {
@@ -186,21 +184,25 @@ export function mountCalendarImport(root, api, onSaved) {
   const exit = find('calendar-import-close'), visibility = find('calendar-import-visibility')
   const scope = find('calendar-import-scope'), feedback = find('calendar-import-status')
   const exportStatus = find('calendar-export-status')
-  let source = '', checked, busy = false, saving = false, session
+  const summary = find('calendar-import-summary')
+  let batches = [], checked, attempt, busy = false, saving = false, session
   const display = () => {
+    const continuingSave = attempt?.action === 'save'
     file.disabled = busy
     exit.disabled = saving
-    visibility.disabled = busy
-    preview.disabled = busy || !source
+    visibility.disabled = busy || continuingSave
+    preview.disabled = busy || !batches.length || continuingSave
     scope.hidden = save.hidden = !(checked?.added > 0)
     save.disabled = busy
+    preview.textContent = attempt?.action === 'preview' ? '중복 확인 이어서' : '서버에서 중복 확인'
+    save.textContent = continuingSave ? '가져오기 이어서' : '가져오기'
   }
   const reset = () => {
-    source = ''
-    checked = undefined
+    batches = []
+    checked = attempt = undefined
     file.value = ''
     visibility.value = 'private'
-    feedback.textContent = exportStatus.textContent = ''
+    summary.textContent = feedback.textContent = exportStatus.textContent = ''
   }
   const showImport = async () => {
     if (dialog.open || busyWithYear()) return
@@ -214,7 +216,6 @@ export function mountCalendarImport(root, api, onSaved) {
       : 'CalendarTask의 내보내기 메뉴를 직접 열어 주세요.'
   }
   find('open-calendar-import').addEventListener('click', showImport)
-  find('open-calendar-import-alternative').addEventListener('click', showImport)
   dialog.addEventListener('cancel', event => {
     if (saving) event.preventDefault()
   })
@@ -226,23 +227,28 @@ export function mountCalendarImport(root, api, onSaved) {
   exit.addEventListener('click', () => dialog.close())
   file.addEventListener('change', async () => {
     const selected = file.files[0], opened = session
-    source = ''
-    checked = undefined
+    batches = []
+    checked = attempt = undefined
     visibility.value = 'private'
-    feedback.textContent = ''
+    summary.textContent = feedback.textContent = ''
     busy = true
     display()
     try {
       if (!selected) return
-      if (selected.size > maxImportBytes) throw Error('TOO_MANY')
       const text = new TextDecoder('utf-8',{fatal:true}).decode(await selected.arrayBuffer())
       if (opened.signal.aborted) return
-      const rows = parseCalendarTask(text, maxImportRows)
-      source = text
+      const rows = parseCalendarTask(text)
+      batches = splitCalendarTask(rows)
+      let first = rows[0].date, last = first
+      for (const {date} of rows) {
+        if (date < first) first = date
+        if (date > last) last = date
+      }
+      summary.textContent = '기간 ' + first + ' ~ ' + last + ' · ' + rows.length + '건'
       feedback.textContent = '파일에서 ' + rows.length + '건을 읽었어요.'
     } catch (error) {
-      if (!opened.signal.aborted) feedback.textContent = error.message === 'TOO_MANY'
-        ? '파일이 너무 크거나 일정이 너무 많아요. 기간을 나눠 다시 내보내 주세요.'
+      if (!opened.signal.aborted) feedback.textContent = error.message === 'DATE_TOO_LARGE'
+        ? error.date + ' 하루 일정이 처리 한도를 넘었어요. 어떤 일정도 저장하지 않았어요.'
         : 'CalendarTask에서 내보낸 UTF-8 텍스트 파일을 선택해 주세요.'
     } finally {
       if (session === opened) {
@@ -252,29 +258,53 @@ export function mountCalendarImport(root, api, onSaved) {
     }
   })
   const send = async action => {
+    if (busy || !batches.length || (action === 'save' && !(checked?.added > 0))) return
     const opened = session
+    if (attempt?.action !== action) {
+      attempt = {action, next:0, input:0, added:0, skipped:0, visibility:visibility.value}
+      if (action === 'preview') checked = undefined
+    }
+    const progress = attempt
     saving = action === 'save'
-    if (!saving) checked = undefined
     busy = true
     display()
-    feedback.textContent = saving ? '일정을 가져오고 있어요.' : '기존 일정과 비교하고 있어요.'
+    const active = () => !opened.signal.aborted && dialog.isConnected
+    const step = saving ? '저장' : '중복 확인'
     try {
-      const signal = AbortSignal.any([opened.signal, AbortSignal.timeout(30000)])
-      const result = await api('import/calendar-task',{action,text:source,visibility:visibility.value},signal)
-      if (opened.signal.aborted || !dialog.isConnected) return
+      while (progress.next < batches.length) {
+        feedback.textContent = step + ' 중 · ' + progress.input + '건 처리'
+        const batch = batches[progress.next]
+        const signal = AbortSignal.any([opened.signal, AbortSignal.timeout(30000)])
+        const result = await api('import/calendar-task',{action,text:batch.text,visibility:progress.visibility},signal)
+        if (!active()) return
+        if (result.input !== batch.count || !Number.isInteger(result.added) || result.added < 0 ||
+            result.added > batch.count || result.skipped !== batch.count - result.added) {
+          throw Error('IMPORT_RESULT')
+        }
+        progress.input += result.input
+        progress.added += result.added
+        progress.skipped += result.skipped
+        progress.next++
+      }
       if (saving) {
         reset()
-        feedback.textContent = '가져온 일정 ' + result.added + '건 · 이미 옮긴 일정 ' + result.skipped + '건'
-        onSaved()
+        feedback.textContent = '가져온 일정 ' + progress.added + '건 · 이미 옮긴 일정 ' + progress.skipped + '건'
       } else {
-        checked = result
-        feedback.textContent = '전체 ' + result.input + '건 · 새 일정 ' + result.added + '건 · 중복 ' + result.skipped + '건'
+        checked = progress
+        attempt = undefined
+        feedback.textContent = '전체 ' + checked.input + '건 · 새 일정 ' + checked.added + '건 · 중복 ' + checked.skipped + '건'
       }
     } catch (error) {
-      if (!opened.signal.aborted) feedback.textContent = error.status && error.status < 500
-        ? error.message : '처리 결과를 확인하지 못했어요. 같은 파일로 다시 시도할 수 있어요.'
+      if (active()) {
+        const counts = saving ? ' · 새로 저장 ' + progress.added + '건 · 중복 ' + progress.skipped + '건' : ''
+        const reason = error.status === 429 ? '요청이 많아요. 1분 뒤 이어서 눌러 주세요.'
+          : error.status && error.status < 500 ? error.message : '남은 처리 결과를 확인하지 못했어요.'
+        feedback.textContent = step + ' ' + progress.input + '건 확인' + counts + '. ' + reason +
+          ' 같은 파일로 다시 시도할 수 있어요.'
+      }
     } finally {
       if (session === opened) {
+        if (saving && progress.added > 0 && active()) onSaved()
         busy = saving = false
         display()
       }
@@ -288,5 +318,5 @@ export function mountCalendarImport(root, api, onSaved) {
     reset()
   }
   window.addEventListener('pagehide', dispose, {once:true,signal:lifetime.signal})
-  return {isBusy:busyWithYear,dispose}
+  return {isBusy:()=>busy || busyWithYear(),dispose}
 }
