@@ -4,6 +4,7 @@ mod widget;
 
 use crate::{browser::Browser, Options};
 use chrome::{Chrome, Controls};
+pub(crate) use layout::Frame;
 use layout::{scale, Bounds, Layout, MIN_OPACITY};
 use std::cell::Cell;
 use std::io;
@@ -154,6 +155,7 @@ impl Window {
                 self.dpi.get(),
                 self.click_through.get(),
                 self.is_widget(),
+                self.saved.get().frame,
             );
             self.changed_bounds();
             unsafe { InvalidateRect(self.hwnd.get(), null(), 0) };
@@ -229,19 +231,24 @@ impl Window {
     fn save(&self) {
         let hwnd = self.hwnd.get();
         unsafe { KillTimer(hwnd, SAVE_TIMER) };
-        if self.switching_widget.get() || unsafe { IsIconic(hwnd) } != 0 {
-            return;
+        let _ = self.write_layout(self.saved.get().frame);
+    }
+
+    fn write_layout(&self, frame: Frame) -> Option<()> {
+        if self.switching_widget.get() || unsafe { IsIconic(self.hwnd.get()) } != 0 {
+            return None;
         }
-        if let Some(bounds) = self.bounds() {
-            let current = Layout {
-                bounds,
-                opacity: self.opacity.get(),
-                widget: self.widget.get(),
-            };
-            if current != self.saved.get() && current.save(&self.path).is_ok() {
-                self.saved.set(current);
-            }
+        let current = Layout {
+            bounds: self.bounds()?,
+            opacity: self.opacity.get(),
+            widget: self.widget.get(),
+            frame,
+        };
+        if current != self.saved.get() {
+            current.save(&self.path).ok()?;
+            self.saved.set(current);
         }
+        Some(())
     }
 
     fn apply_style(&self) {
@@ -826,6 +833,20 @@ pub fn run(options: Options) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn frame_settings(hwnd: HWND, update: Option<Frame>) -> Option<(Frame, bool)> {
+    // The bridge receives messages on the window thread. The owning Box outlives the HWND.
+    let data = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const Window;
+    let window = unsafe { data.as_ref() }?;
+    if window.closing.get() {
+        return None;
+    }
+    if let Some(frame) = update.filter(|frame| *frame != window.saved.get().frame) {
+        window.write_layout(frame)?;
+        window.layout();
+    }
+    Some((window.saved.get().frame, window.chrome.high_contrast()))
+}
+
 fn run_window(options: &Options, restore_widget: bool) -> Result<bool, String> {
     let instance = unsafe { GetModuleHandleW(null()) };
     if instance.is_null() {
@@ -1024,9 +1045,12 @@ unsafe extern "system" fn window_proc(
             1
         }
         WM_PAINT => {
-            window
-                .chrome
-                .paint(hwnd, window.status.get() == Status::Ready, window.dpi.get());
+            window.chrome.paint(
+                hwnd,
+                window.status.get() == Status::Ready,
+                window.dpi.get(),
+                window.saved.get().frame,
+            );
             0
         }
         WM_CTLCOLORSTATIC => window.chrome.static_colors(wparam as _, lparam as _) as LRESULT,

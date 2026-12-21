@@ -70,6 +70,15 @@ footer{display:flex;gap:6px;justify-content:space-between;align-items:center}
 .calendar-import .actions{flex-wrap:wrap}
 .calendar-import-buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 #calendar-import-live-status:not(:empty){margin-top:8px}
+.desktop-frame fieldset{display:flex;flex-wrap:wrap;align-items:end;gap:10px 14px;margin-top:9px}
+.desktop-frame-sample{display:grid;justify-items:center;gap:4px}
+#desktop-frame-preview{display:grid;align-items:end;width:76px;height:44px;min-width:0;border:var(--frame-width,2px) solid var(--frame-color,#24584b);background:#eef6f2}
+#desktop-frame-preview span{height:78%;border-top:1px solid #b8cec2;background:#fff repeating-linear-gradient(90deg,transparent 0 13px,#dce5e1 13px 14px)}
+#desktop-frame-preview.desktop-frame-high-contrast{border-color:CanvasText}
+#desktop-frame-color{width:58px;padding:5px;cursor:pointer}
+#desktop-frame-width{width:77px;padding:6px;font-variant-numeric:tabular-nums}
+.desktop-frame p:not(:empty){margin-top:6px}
+#desktop-frame-retry{margin-top:6px}
 @media(forced-colors:active){
   .shared-editing input[role=switch]{border-color:ButtonText}
   .shared-editing input[role=switch]::before{background:ButtonText}

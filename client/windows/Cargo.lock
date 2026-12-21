@@ -613,7 +613,7 @@ dependencies = [
 
 [[package]]
 name = "shared-calendar"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "base64",
  "p256",

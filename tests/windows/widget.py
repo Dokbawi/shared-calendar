@@ -127,13 +127,13 @@ def popup_for(pid):
     return found[0] if found else None
 
 
-def verify_frame(window, process):
+def verify_frame(window, process, width_dip=2):
     """Sample the layered window itself, even when another app covers it."""
     get_dc = compare.bind(compare.user, "GetDC", w.HDC, w.HWND)
     release = compare.bind(compare.user, "ReleaseDC", c.c_int, w.HWND, w.HDC)
     pixel = compare.bind(c.WinDLL("gdi32"), "GetPixel", w.DWORD, w.HDC, c.c_int, c.c_int)
     dpi = compare.bind(compare.user, "GetDpiForWindow", w.UINT, w.HWND)(window)
-    thickness = max(1, (2 * dpi + 48) // 96)
+    thickness = max(1, (width_dip * dpi + 48) // 96)
     _, _, width, height = compare.window_bounds(window)
 
     def painted():
@@ -239,6 +239,8 @@ def execute(exe, assets, scratch):
     finally:
         close(process, window)
 
+    custom = {"Width": 4, "Color": 0xA44826}
+    settings.write_text(json.dumps({**json.loads(settings.read_text()), "Frame": custom}), encoding="utf-8")
     process = launch()
     window = None
     try:
@@ -257,7 +259,7 @@ def execute(exe, assets, scratch):
         compare.wait_for(visible_date_control, "calendar displayed in the restored widget", process)
         verify_alpha(window, 72)
         assert compare.window_bounds(window) == geom
-        verify_frame(window, process)
+        verify_frame(window, process, 4)
         menu_select(window, process, "달력 편집")
         compare.wait_for(lambda: visible_editor(window), "tray menu returned to editing", process, seconds=5)
         assert controls.calendar_windows(process.pid) == [window]
@@ -273,7 +275,7 @@ def execute(exe, assets, scratch):
         moved = (x + 13, y + 9, width - 43, height - 31)
         assert controls.move(window, None, *moved, controls.SWP_NOACTIVATE | 4)
         assert compare.window_bounds(window) == moved
-        verify_frame(window, process)
+        verify_frame(window, process, 4)
         controls.notify_button(window, 102)  # Widget return
         compare.wait_for(lambda: visible_widget(window), "edit window returned to widget", process, seconds=5)
         assert compare.window_bounds(window) == moved
@@ -282,6 +284,7 @@ def execute(exe, assets, scratch):
         compare.wait_for(lambda: visible_editor(window), "tray menu restored regular mode", process, seconds=5)
         assert compare.window_bounds(window) == moved
         expected = dict(zip(("X", "Y", "Width", "Height", "Opacity"), (*moved, 69)))
+        expected["Frame"] = custom
         compare.wait_for(lambda: json.loads(settings.read_text()) == expected,
                          "regular-mode settings saved", process, seconds=5)
         print("Calendar displayed after widget startup; tray edit opened the same window; opacity, resize, return and mode persistence verified")

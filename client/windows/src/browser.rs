@@ -129,6 +129,12 @@ struct UpdateRequest<'a> {
     action: &'a str,
 }
 
+#[derive(Deserialize)]
+struct FrameRequest {
+    color: String,
+    width: i32,
+}
+
 impl Browser {
     pub fn new(hwnd: *mut c_void, options: &Options) -> Result<Self, String> {
         let start = if options.preview.is_some() {
@@ -722,7 +728,28 @@ impl Session {
             return;
         }
 
-        if meta.action == "calendar-export" {
+        if matches!(meta.action, "frame-get" | "frame-set") {
+            let input = if meta.action == "frame-get" {
+                Some(None)
+            } else if request.len() <= 1024 && self.pending_update.borrow().is_none() {
+                serde_json::from_str::<FrameRequest>(&request)
+                    .ok()
+                    .and_then(|input| crate::shell::Frame::from_input(&input.color, input.width))
+                    .map(Some)
+            } else {
+                None
+            };
+            let state = input.and_then(|update| crate::shell::frame_settings(self.hwnd.0, update));
+            let reply = if let Some((frame, high_contrast)) = state {
+                serde_json::json!({
+                    "type": meta.kind, "id": meta.id, "ok": true,
+                    "color": frame.color(), "width": frame.width, "highContrast": high_contrast,
+                })
+            } else {
+                serde_json::json!({"type": meta.kind, "id": meta.id, "ok": false})
+            };
+            self.reply(Some(core), &reply.to_string(), false);
+        } else if meta.action == "calendar-export" {
             let ok = crate::export::open();
             let reply = serde_json::json!({"id": meta.id, "ok": ok});
             self.reply(Some(core), &reply.to_string(), false);

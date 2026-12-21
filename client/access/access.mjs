@@ -3,7 +3,7 @@ import {installGuide, mountUpdates, updatePanel} from '/updates/panel.mjs';
 import {importPanel, mountCalendarImport} from '/access/import-calendar.mjs';
 
 const app=document.querySelector('#app'), status=document.querySelector('#status');
-let stream,me,waiting,claimTimer,lastInfo,schedule,reconnectTimer,disposeUpdates,calendarImport;
+let stream,me,waiting,claimTimer,lastInfo,schedule,reconnectTimer,disposeUpdates,calendarImport,desktopFrame;
 let updateBlockingRequests=0;
 let accessRefresh=0,startRequest=0;
 let issuedQuick;
@@ -71,8 +71,122 @@ function disconnect(){
   stream?.close();stream=null;clearTimeout(claimTimer);clearTimeout(reconnectTimer);
   disposeUpdates?.();disposeUpdates=null;
   calendarImport?.dispose();calendarImport=null;
+  desktopFrame?.dispose();desktopFrame=null;
   schedule?.dispose();schedule=null;me=null;waiting=null;lastInfo=null;
   connect();notice('연결이 해제되었어요. 새 초대를 받아 주세요.');
+}
+const defaultFrame={color:'#24584b',width:2};
+const framePanel=`<section id="desktop-frame" class="line desktop-frame" aria-labelledby="desktop-frame-title">
+  <h2 id="desktop-frame-title">창 테두리</h2>
+  <fieldset id="desktop-frame-controls" aria-labelledby="desktop-frame-title" disabled>
+    <div class="desktop-frame-sample">
+      <div id="desktop-frame-preview" aria-hidden="true"><span></span></div>
+      <small>미리보기</small>
+    </div>
+    <label>색상<input id="desktop-frame-color" type="color" value="#24584b"></label>
+    <label>두께<select id="desktop-frame-width">
+      <option value="1">1 px</option><option value="2" selected>2 px</option>
+      <option value="3">3 px</option><option value="4">4 px</option>
+    </select></label>
+    <button type="button" id="desktop-frame-reset">기본값으로</button>
+  </fieldset>
+  <p id="desktop-frame-contrast" class="muted" hidden>고대비 모드에서는 Windows 시스템 색을 표시해요.</p>
+  <p id="desktop-frame-status" class="muted" role="status"></p>
+  <button type="button" id="desktop-frame-retry" hidden>다시 시도</button>
+</section>`;
+function frameBridge(){
+  const version=window.calendarDesktopVersion;
+  const bridge=window.chrome?.webview;
+  if(typeof version!=='string'||!/^\d+\.\d+\.\d+$/.test(version)||
+    typeof bridge?.postMessage!=='function'||typeof bridge?.addEventListener!=='function')return null;
+  const [major,minor,patch]=version.split('.').map(Number);
+  return major>0||minor>7||(minor===7&&patch>=3)?bridge:null;
+}
+function requestFrame(bridge, action, values, signal){
+  const type='calendar-desktop', id=crypto.randomUUID();
+  const request=AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+  return new Promise((resolve,reject)=>{
+    function receive(event){
+      const data=event.data;
+      if(data?.type===type&&data.id===id)finish(resolve,data);
+    }
+    function aborted(){finish(reject,request.reason);}
+    function finish(settle,result){
+      bridge.removeEventListener('message',receive);
+      request.removeEventListener('abort',aborted);
+      settle(result);
+    }
+    if(request.aborted)return aborted();
+    request.addEventListener('abort',aborted,{once:true});
+    bridge.addEventListener('message',receive);
+    try{bridge.postMessage({type,id,action,...values});}
+    catch(error){finish(reject,error);}
+  });
+}
+function mountDesktopFrame(bridge){
+  const lifecycle=new AbortController(), {signal}=lifecycle;
+  const controls=el('desktop-frame-controls'), color=el('desktop-frame-color'), width=el('desktop-frame-width');
+  const preview=el('desktop-frame-preview'), feedback=el('desktop-frame-status');
+  const contrast=el('desktop-frame-contrast'), reset=el('desktop-frame-reset'), retry=el('desktop-frame-retry');
+  let ready=false, busy=false, failed;
+  const values=()=>({color:color.value,width:Number(width.value)});
+  function paint(){
+    preview.style.setProperty('--frame-color',color.value);
+    preview.style.setProperty('--frame-width',width.value+'px');
+  }
+  async function change(next){
+    if(busy)return;
+    const previousFocus=document.activeElement;
+    busy=true;
+    controls.disabled=true;
+    retry.hidden=true;
+    feedback.textContent=next?'테두리 설정을 저장하고 있어요.':'테두리 설정을 불러오고 있어요.';
+    try{
+      const reply=await requestFrame(bridge,next?'frame-set':'frame-get',next,signal);
+      if(signal.aborted)return;
+      if(reply.ok!==true||typeof reply.color!=='string'||!/^#[\da-f]{6}$/i.test(reply.color)||
+        ![1,2,3,4].includes(reply.width)||typeof reply.highContrast!=='boolean')throw Error('Invalid frame settings');
+      color.value=reply.color;
+      width.value=String(reply.width);
+      contrast.hidden=!reply.highContrast;
+      preview.classList.toggle('desktop-frame-high-contrast',reply.highContrast);
+      paint();
+      ready=true;
+      failed=undefined;
+      feedback.textContent=next?'이 PC에 저장했어요.':'';
+    }catch{
+      if(signal.aborted)return;
+      failed=next;
+      retry.hidden=false;
+      feedback.textContent=next?'테두리 설정을 저장하지 못했어요.':'테두리 설정을 불러오지 못했어요.';
+    }finally{
+      busy=false;
+      if(!signal.aborted){
+        controls.disabled=!ready;
+        const focus=previousFocus===retry?(retry.hidden?color:retry):previousFocus;
+        if(document.activeElement===document.body&&(focus===retry||controls.contains(focus)))focus.focus();
+      }
+    }
+  }
+  function save(){
+    paint();
+    void change(values());
+  }
+  color.addEventListener('input',paint,{signal});
+  color.addEventListener('change',save,{signal});
+  width.addEventListener('change',save,{signal});
+  reset.addEventListener('click',()=>{
+    color.value=defaultFrame.color;
+    width.value=String(defaultFrame.width);
+    save();
+  },{signal});
+  retry.addEventListener('click',()=>void change(failed),{signal});
+  paint();
+  void change();
+  return {
+    dispose:()=>lifecycle.abort(),
+    isBusy:()=>busy||document.activeElement===color||document.activeElement===width,
+  };
 }
 function readInvite(value){
   if(!value.includes('://'))return {invite:value,quick:false};
@@ -189,7 +303,7 @@ async function refresh(){
   renderOwner();
 }
 function canUpdate(){
-  if(!me||waiting||updateBlockingRequests||calendarImport?.isBusy())return false;
+  if(!me||waiting||updateBlockingRequests||calendarImport?.isBusy()||desktopFrame?.isBusy())return false;
   if(issuedQuick)return false;
   if(app.querySelector('dialog[open],#invite:not([hidden]),#recover,#connect'))return false;
   const now=Date.now();
@@ -198,12 +312,15 @@ function canUpdate(){
 }
 async function dashboard(websocket){
   const owner=me.role==='owner';
+  const bridge=frameBridge();
   document.getElementById('jump-access').hidden=false
   schedule?.dispose();
   disposeUpdates?.();
   calendarImport?.dispose();calendarImport=null;
+  desktopFrame?.dispose();desktopFrame=null;
   app.innerHTML='<div class="schedule-dashboard"><section id="schedule-panel" aria-labelledby="schedule-heading"></section>'+
    '<div class="schedule-access" id="device-settings"><h1>공유와 기기</h1><p>'+esc(me.name)+' · '+(owner?'소유자':'친구')+'</p>'+
+   (bridge?framePanel:'')+
    '<section class="share-actions">'+button('달력 주소 복사','copy-address')+(owner?button('기기 초대','open-invite','','primary'):'')+'</section>'+
    (owner?'<section class="line shared-editing"><label>공유 일정 함께 편집<input id="shared-editing" type="checkbox" role="switch" aria-describedby="shared-editing-help" disabled></label>'+
     '<p class="muted" id="shared-editing-help">끄면 상대가 쓴 일정은 읽기만 할 수 있어요. 공개 범위는 작성자만 바꿀 수 있어요.</p>'+
@@ -243,6 +360,7 @@ async function dashboard(websocket){
     },
   });
   if(owner)calendarImport=mountCalendarImport(el('device-settings'),api,()=>void schedule?.refresh());
+  if(bridge)desktopFrame=mountDesktopFrame(bridge);
   if(toggle){
     renderEditingSetting();
     toggle.addEventListener('change',async()=>{
@@ -315,6 +433,7 @@ function openStream(current,websocket){
 async function start(invite=''){
   const loading=++startRequest;
   notice();
+  desktopFrame?.dispose();desktopFrame=null;
   app.textContent='연결을 확인하고 있습니다.';
   let state;
   try {
@@ -515,6 +634,11 @@ window.addEventListener('hashchange',()=>{
     void start(invite);
   }
 });
-window.addEventListener('pagehide',clearQuick);
+window.addEventListener('pagehide',event=>{
+  clearQuick();
+  if(!event.persisted){
+    desktopFrame?.dispose();desktopFrame=null;
+  }
+});
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 void start(takeInvite());

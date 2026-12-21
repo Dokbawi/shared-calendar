@@ -1,4 +1,4 @@
-use super::layout::{scale, Bounds, MIN_OPACITY};
+use super::layout::{scale, Bounds, Frame, MIN_OPACITY};
 use std::cell::Cell;
 use std::ptr::{null, null_mut};
 use windows_sys::core::{w, PCWSTR};
@@ -16,7 +16,6 @@ const SS_CENTERIMAGE: u32 = 0x200;
 const INK: COLORREF = rgb(31, 58, 51);
 const CHROME: COLORREF = rgb(238, 246, 242);
 const BORDER: COLORREF = rgb(174, 196, 187);
-const WINDOW_BORDER: COLORREF = rgb(36, 88, 75);
 const GRIP_INK: COLORREF = rgb(108, 135, 125);
 
 pub const CLICK_THROUGH: u16 = 101;
@@ -133,7 +132,6 @@ pub struct Chrome {
     chrome_brush: HBRUSH,
     pressed_brush: HBRUSH,
     border_brush: HBRUSH,
-    window_border_brush: HBRUSH,
 }
 
 impl Chrome {
@@ -147,7 +145,6 @@ impl Chrome {
             chrome_brush: unsafe { CreateSolidBrush(CHROME) },
             pressed_brush: unsafe { CreateSolidBrush(rgb(223, 238, 229)) },
             border_brush: unsafe { CreateSolidBrush(BORDER) },
-            window_border_brush: unsafe { CreateSolidBrush(WINDOW_BORDER) },
         };
         chrome.read_contrast();
         chrome
@@ -168,6 +165,10 @@ impl Chrome {
         };
         self.high_contrast
             .set(ok != 0 && contrast.dwFlags & HCF_HIGHCONTRASTON != 0);
+    }
+
+    pub fn high_contrast(&self) -> bool {
+        self.high_contrast.get()
     }
 
     pub fn update_font(&self, dpi: u32) {
@@ -209,12 +210,21 @@ impl Chrome {
         }
     }
 
-    pub fn layout(&self, width: i32, height: i32, dpi: u32, locked: bool, widget: bool) {
+    pub fn layout(
+        &self,
+        width: i32,
+        height: i32,
+        dpi: u32,
+        locked: bool,
+        widget: bool,
+        frame: Frame,
+    ) {
         let s = |value| scale(value, dpi);
         let control_scale = (((width.max(0) * 96) / 360) as u32).min(dpi);
         let c = |value| scale(value, control_scale);
         let padding = s(6);
-        let header = if widget { padding } else { s(32) };
+        let top_inset = (s(frame.width) - s(3)).max(0);
+        let header = if widget { padding } else { s(32) + top_inset };
         let hide = width - padding - c(74);
         let lock_width = c(if locked { 104 } else { 74 });
         let lock = hide - c(3) - lock_width;
@@ -246,11 +256,13 @@ impl Chrome {
                 }
             }
         };
-        place(controls.grip, s(19), s(3), percent - s(19), s(29));
-        place(controls.percent, percent, s(3), c(86), s(29));
-        place(controls.opacity, opacity, s(3), c(74), s(29));
-        place(controls.click_through, lock, s(4), lock_width, s(27));
-        place(controls.hide, hide, s(4), c(74), s(27));
+        let toolbar_y = s(3) + top_inset;
+        let button_y = s(4) + top_inset;
+        place(controls.grip, s(19), toolbar_y, percent - s(19), s(29));
+        place(controls.percent, percent, toolbar_y, c(86), s(29));
+        place(controls.opacity, opacity, toolbar_y, c(74), s(29));
+        place(controls.click_through, lock, button_y, lock_width, s(27));
+        place(controls.hide, hide, button_y, c(74), s(27));
         let content = Bounds {
             x: padding,
             y: header,
@@ -294,7 +306,7 @@ impl Chrome {
         background
     }
 
-    pub fn paint(&self, hwnd: HWND, ready: bool, dpi: u32) {
+    pub fn paint(&self, hwnd: HWND, ready: bool, dpi: u32, frame: Frame) {
         let mut paint = PAINTSTRUCT::default();
         unsafe {
             let dc = BeginPaint(hwnd, &mut paint);
@@ -307,6 +319,7 @@ impl Chrome {
                 let content = self.content.get();
                 let right = content.x + content.width;
                 let bottom = content.y + content.height;
+                let thickness = scale(frame.width, dpi);
                 if !ready {
                     let rect = RECT {
                         left: content.x,
@@ -324,8 +337,8 @@ impl Chrome {
                 let pen = CreatePen(PS_SOLID, 1, grip);
                 if !pen.is_null() {
                     let old = SelectObject(dc, pen);
-                    let x = right + scale(3, dpi);
-                    let y = bottom + scale(6, dpi);
+                    let x = right + scale(3, dpi).min(scale(6, dpi) - thickness - 1);
+                    let y = bottom + scale(6, dpi).min(scale(9, dpi) - thickness - 1);
                     for size in [3, 6, 9] {
                         let length = scale(size, dpi);
                         MoveToEx(dc, x - length, y, null_mut());
@@ -334,16 +347,17 @@ impl Chrome {
                     SelectObject(dc, old);
                     DeleteObject(pen);
                 }
-                let mut frame = RECT::default();
-                if GetClientRect(hwnd, &mut frame) != 0 {
+                let mut edge = RECT::default();
+                if GetClientRect(hwnd, &mut edge) != 0 {
                     let brush = if self.high_contrast.get() {
                         GetSysColorBrush(COLOR_BTNTEXT)
                     } else {
-                        self.window_border_brush
+                        SetDCBrushColor(dc, frame.color_ref());
+                        GetStockObject(DC_BRUSH)
                     };
-                    for _ in 0..scale(2, dpi) {
-                        FrameRect(dc, &frame, brush);
-                        InflateRect(&mut frame, -1, -1);
+                    for _ in 0..thickness {
+                        FrameRect(dc, &edge, brush);
+                        InflateRect(&mut edge, -1, -1);
                     }
                 }
             }
@@ -415,7 +429,6 @@ impl Drop for Chrome {
             self.chrome_brush,
             self.pressed_brush,
             self.border_brush,
-            self.window_border_brush,
         ] {
             if !handle.is_null() {
                 unsafe { DeleteObject(handle) };

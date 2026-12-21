@@ -44,6 +44,39 @@ window.EventSource = class extends EventTarget {
 }
 
 await import('/access.mjs')
+// Exercise the actual installed bridge and settings controls after updating.
+async function verifyFrameSettings() {
+  const control = id => document.getElementById('desktop-frame-' + id)
+  const wait = async check => {
+    for (let i = 0; i < 140; i++) {
+      if (check()) return
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    throw new Error('Frame settings not ready')
+  }
+  const change = async (field, value) => {
+    const saved = new Promise(resolve => {
+      const receive = ({data}) => {
+        if (data.type === 'calendar-desktop' && data.ok && String(data[field]) === value) {
+          window.chrome.webview.removeEventListener('message', receive)
+          resolve()
+        }
+      }
+      window.chrome.webview.addEventListener('message', receive)
+    })
+    control(field).value = value
+    control(field).dispatchEvent(new Event('change', {bubbles:true}))
+    await saved
+  }
+  await wait(() => control('width')?.getClientRects().length && control('width').matches(':enabled'))
+  if (control('color').value !== '#24584b' || control('width').value !== '2') throw new Error('Unexpected defaults')
+  await change('width', '4')
+  await wait(() => control('color').matches(':enabled'))
+  await change('color', '#a44826')
+  control('reset').scrollIntoView({block:'center'})
+  trace('frame-custom')
+}
+
 let shown = false
 const watch = setInterval(() => {
   if (!shown) {
@@ -53,12 +86,13 @@ const watch = setInterval(() => {
     shown = row?.textContent.includes(event.title) && row.getClientRects().length &&
       desktopVersion?.textContent === installed && auto?.checked === (mode === 'automatic')
     if (!shown) return
+    if (installed === '0.7.3' && mode === 'manual') void verifyFrameSettings()
     trace('calendar-' + installed)
     markShown()
   }
-  if (preparing || installed === '0.7.2') {
+  if (preparing || installed === '0.7.3') {
     clearInterval(watch)
-  } else if (mode === 'manual' && document.getElementById('desktop-available')?.textContent === '0.7.2') {
+  } else if (mode === 'manual' && document.getElementById('desktop-available')?.textContent === '0.7.3') {
     document.getElementById('update-now').scrollIntoView({block:'center'})
     trace('manual-ready')
     clearInterval(watch)

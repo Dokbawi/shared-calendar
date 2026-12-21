@@ -36,7 +36,7 @@ window.onunhandledrejection=e=>note('error-'+e.reason)
 const release = await (await fetch('/release.json')).json()
 const current = window.calendarDesktopVersion
 await note('version-'+current)
-if(current === '0.7.2'){
+if(current === '0.7.3'){
   const check = await send('check', release)
   if(check.ok && check.version===null && localStorage.getItem('fixture')==='old') await note('complete')
 } else if(current==='0.3.0'||current==='0.6.0'){
@@ -45,7 +45,7 @@ if(current === '0.7.2'){
   const denied = await send('check',invalid)
   const check = await send('check',release)
   if(check.blocked) note('recovered')
-  if(!denied.ok && check.ok && check.version==='0.7.2'){
+  if(!denied.ok && check.ok && check.version==='0.7.3'){
     const bytes = new Uint8Array(await (await fetch('/update.bin')).arrayBuffer())
     let text=''
     for(let i=0; i<bytes.length; i+=16384) text+=String.fromCharCode(...bytes.subarray(i,i+16384))
@@ -110,9 +110,9 @@ def panel_updates(work, site):
         assert get_alpha(hwnd, None, c.byref(alpha), None)
         return compare.window_bounds(hwnd), alpha.value
 
-    def click_update(hwnd):
+    def click_button(hwnd, button_id):
         root = automation.ElementFromHandle(hwnd)
-        condition = automation.CreatePropertyCondition(uia.UIA_AutomationIdPropertyId, "update-now")
+        condition = automation.CreatePropertyCondition(uia.UIA_AutomationIdPropertyId, button_id)
         button = root.FindFirst(uia.TreeScope_Descendants, condition)
         if not button or button.CurrentIsOffscreen:
             return False
@@ -149,14 +149,35 @@ def panel_updates(work, site):
                 if not preparing:
                     if mode == "manual":
                         compare.wait_for(lambda: "/manual-ready" in lines(), "signed Windows update offered", proc)
-                        assert "/calendar-0.7.2" not in lines()
-                        compare.wait_for(lambda: click_update(old), "invoke Windows update button", proc)
-                    compare.wait_for(lambda: "/calendar-0.7.2" in lines(), "rendered calendar after relaunch", proc, 40)
+                        assert "/calendar-0.7.3" not in lines()
+                        compare.wait_for(lambda: click_button(old, "update-now"), "invoke Windows update button", proc)
+                    compare.wait_for(lambda: "/calendar-0.7.3" in lines(), "rendered calendar after relaunch", proc, 40)
                     current = compare.wait_for(lambda: calendar(proc), "visible 0.7 fixture", proc)
                     assert window_settings(current) == (geometry, 184)
-                    assert lines().index("/calendar-0.6.0") < lines().index("/calendar-0.7.2")
+                    assert lines().index("/calendar-0.6.0") < lines().index("/calendar-0.7.3")
                     compare.wait_for(
                         lambda: len(list(profile.rglob("active.json"))) == 1, "0.7 release committed", proc)
+                    if mode == "manual":
+                        compare.wait_for(lambda: "/frame-custom" in lines(), "native frame saved", proc)
+                        get_dc = compare.bind(compare.user, "GetDC", w.HDC, w.HWND)
+                        release_dc = compare.bind(compare.user, "ReleaseDC", c.c_int, w.HWND, w.HDC)
+                        pixel = compare.bind(c.WinDLL("gdi32"), "GetPixel", w.DWORD, w.HDC, c.c_int, c.c_int)
+                        dpi = compare.bind(compare.user, "GetDpiForWindow", w.UINT, w.HWND)(current)
+
+                        def matches(width, color):
+                            edge = (width * dpi + 48) // 96
+                            dc = get_dc(current)
+                            try:
+                                row = geometry[3] // 2
+                                return (all(pixel(dc, x, row) == color for x in range(edge))
+                                        and pixel(dc, edge, row) != color)
+                            finally:
+                                release_dc(current, dc)
+
+                        compare.wait_for(lambda: matches(4, 0x2648A4), "4 DIP custom border", proc)
+                        assert json.loads(record.read_text()) != layout
+                        compare.wait_for(lambda: click_button(current, "desktop-frame-reset"), "reset frame", proc)
+                        compare.wait_for(lambda: matches(2, 0x4B5824), "restored 2 DIP border", proc)
                 assert compare.post(old if preparing else current, 0x0010, 0, 0)
                 assert proc.wait(timeout=20) == 0
                 assert json.loads(record.read_text()) == layout
@@ -170,7 +191,7 @@ def panel_updates(work, site):
                             child.kill()
                     proc.kill()
                     proc.wait()
-        print(mode, "Windows 0.6.0 -> 0.7.2; same paired device, private entry visible, bounds and 72% opacity preserved", flush=True)
+        print(mode, "Windows 0.6.0 -> 0.7.3; same paired device, private entry visible, bounds and 72% opacity preserved", flush=True)
 
 
 def test(work, panel_only=False):
@@ -210,7 +231,7 @@ def test(work, panel_only=False):
     # Simulate one crash immediately after readiness. The previous signed host must
     # return, flag this version for manual retry and preserve the profile.
     change(native/"src/main.rs", "SetEvent(event.0);", '''SetEvent(event.0);
-        if VERSION=="0.7.2" && std::env::var_os("CRASH_ONCE").is_some()
+        if VERSION=="0.7.3" && std::env::var_os("CRASH_ONCE").is_some()
             && std::fs::File::create_new(options.data.join("simulated-crash")).is_ok(){
             std::process::exit(7);
         }''')
@@ -236,7 +257,7 @@ def test(work, panel_only=False):
         subprocess.run(args, cwd=work, check=True, timeout=240, **opts)
 
     run("dotnet", "run", "--file", "tools/windows/release.cs", "--", "test",
-        "https://calendar.invalid", "0.7.2", "--rust")
+        "https://calendar.invalid", "0.7.3", "--rust")
     target, = (work/"dist").glob("test-*")
     for name in ("release.json","update.bin"):
         shutil.copyfile(target/name, site/name)
@@ -244,8 +265,8 @@ def test(work, panel_only=False):
     if not panel_only:
         run("dotnet","publish",project,"-c","Release","-o","dotnet","-p:Version=0.3.0",
             "-p:DesktopUpdatePublicKey="+key)
-    change(native/"Cargo.toml",'version = "0.7.2"', 'version = "0.6.0"')
-    change(native/"Cargo.lock",'name = "shared-calendar"\nversion = "0.7.2"',
+    change(native/"Cargo.toml",'version = "0.7.3"', 'version = "0.6.0"')
+    change(native/"Cargo.lock",'name = "shared-calendar"\nversion = "0.7.3"',
            'name = "shared-calendar"\nversion = "0.6.0"')
     run("cargo","build","--release","--locked","--manifest-path",native/"Cargo.toml",
         env=dict(os.environ,CALENDAR_UPDATE_PUBLIC_KEY=key))
@@ -287,7 +308,7 @@ def test(work, panel_only=False):
         trace.write_text("")
         launch()
         assert "/complete" in trace.read_text() and "/version-"+version not in trace.read_text()
-        print(mode,"-> 0.7.2: signature, truncation rejection, profile and relaunch OK")
+        print(mode,"-> 0.7.3: signature, truncation rejection, profile and relaunch OK")
 
     # A directory in place of the active record prevents the actual atomic replace.
     # Keep the candidate alive until the launcher stops it. Don't retry on fallback.
@@ -309,7 +330,7 @@ def test(work, panel_only=False):
     trace.write_text("")
     launch()
     lines = trace.read_text().splitlines()
-    assert "/old-closed" in lines and "/version-0.7.2" not in lines
+    assert "/old-closed" in lines and "/version-0.7.3" not in lines
     print("Failed active.json commit: previous version restored and retained on relaunch")
     panel_updates(work, site)
 

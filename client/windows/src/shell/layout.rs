@@ -52,6 +52,74 @@ pub struct Layout {
     pub opacity: i32,
     #[serde(skip_serializing_if = "is_false")]
     pub widget: bool,
+    #[serde(
+        skip_serializing_if = "Frame::is_default",
+        deserialize_with = "Frame::read"
+    )]
+    pub frame: Frame,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Frame {
+    #[serde(rename = "Color")]
+    rgb: u32,
+    pub width: i32,
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Self {
+            rgb: 0x24584b,
+            width: 2,
+        }
+    }
+}
+
+impl Frame {
+    pub fn from_input(color: &str, width: i32) -> Option<Self> {
+        let hex = color.strip_prefix('#')?;
+        if hex.len() != 6
+            || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+            || !(1..=4).contains(&width)
+        {
+            return None;
+        }
+        let rgb = u32::from_str_radix(hex, 16).ok()?;
+        Some(Self { rgb, width })
+    }
+
+    pub fn color(self) -> String {
+        format!("#{:06x}", self.rgb)
+    }
+
+    pub fn color_ref(self) -> u32 {
+        u32::from_le_bytes([
+            (self.rgb >> 16) as u8,
+            (self.rgb >> 8) as u8,
+            self.rgb as u8,
+            0,
+        ])
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(d)?;
+        let defaults = Self::default();
+        Ok(Self {
+            rgb: value["Color"]
+                .as_u64()
+                .filter(|rgb| *rgb <= 0xffffff)
+                .map_or(defaults.rgb, |rgb| rgb as u32),
+            width: value["Width"]
+                .as_i64()
+                .filter(|width| (1..=4).contains(width))
+                .map_or(defaults.width, |width| width as i32),
+        })
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -194,6 +262,7 @@ impl Layout {
             && (-65536..=65536).contains(&bounds.y);
         Self {
             widget: saved.widget,
+            frame: saved.frame,
             bounds: constrain(
                 if valid_bounds {
                     bounds
@@ -275,6 +344,8 @@ mod tests {
                 .unwrap();
         assert_eq!(legacy.bounds.x, -1000);
         assert!(!legacy.widget);
+        assert_eq!(legacy.frame, Frame::default());
+        assert!(serde_json::to_value(legacy).unwrap().get("Frame").is_none());
         assert_eq!(serde_json::to_value(legacy).unwrap()["Opacity"], 71);
         assert_eq!(serde_json::to_value(legacy).unwrap()["Width"], 510);
         let primary = WorkArea {
@@ -313,6 +384,34 @@ mod tests {
                 ..legacy.bounds
             },
         );
+    }
+
+    #[test]
+    fn custom_frame_round_trip_and_invalid_values() {
+        let frame = Frame::from_input("#aB00ff", 4).unwrap();
+        assert_eq!(frame.color(), "#ab00ff");
+        assert_eq!(frame.color_ref(), 0xff00ab);
+        let custom = Layout {
+            frame,
+            ..Layout::default()
+        };
+        let json = serde_json::to_string(&custom).unwrap();
+        assert_eq!(serde_json::from_str::<Layout>(&json).unwrap(), custom);
+        for (color, width) in [("#abcd", 4), ("#+01111", 3), ("#abcdef", 0), ("#ffffff", 5)] {
+            assert!(Frame::from_input(color, width).is_none());
+        }
+        let invalid: Layout = serde_json::from_str(
+            r#"{"Width":900,"Opacity":77,"Widget":true,"Frame":{"Color":false,"Width":9000}}"#,
+        )
+        .unwrap();
+        assert_eq!(invalid.frame, Frame::default());
+        assert_eq!(
+            (invalid.bounds.width, invalid.opacity, invalid.widget),
+            (900, 77, true)
+        );
+        let invalid: Layout = serde_json::from_str(r#"{"Opacity":66,"Frame":"wrong"}"#).unwrap();
+        assert_eq!(invalid.frame, Frame::default());
+        assert_eq!(invalid.opacity, 66);
     }
 
     #[test]

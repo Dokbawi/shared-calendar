@@ -73,7 +73,7 @@ $env:Path = "$env:CARGO_HOME/bin;$mingwBin;$env:Path"
 ```powershell
 py -3.13 -B tests/windows/installer.py
 cargo test --locked --release --manifest-path client/windows/Cargo.toml
-dotnet run --file tools/windows/release.cs -- test https://calendar.invalid 0.7.2 --rust
+dotnet run --file tools/windows/release.cs -- test https://calendar.invalid 0.7.3 --rust
 $testExe = Read-Host '방금 만든 test 폴더의 windows/SharedCalendar.Desktop.exe 경로'
 py -3.13 -B tests/windows/controls.py $testExe
 # 창 복귀 시험은 미리보기 창을 잠시 앞으로 가져온다.
@@ -92,7 +92,7 @@ dotnet run --file tools/windows/release.cs -- init $origin
 발행할 때마다 같은 계정과 주소에서 Windows 버전을 올린다. 각 명령이 성공했는지 확인하고 다음 명령으로 넘어간다.
 
 ```powershell
-$version = '0.7.2'
+$version = '0.7.3'
 $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$PWD=calendar"
 $env:PathMap = "$PWD=calendar"
 $env:DebugType = 'None'
@@ -119,7 +119,7 @@ py -3.13 -B tests/windows/setup.py "dist/windows-$version"
 
 ### 바탕화면 위젯
 
-일반 창과 위젯 모두 바깥쪽 네 변에 짙은 녹색 테두리가 표시된다. Windows 고대비 모드에서는 시스템 색을 따른다.
+**기기 설정 → 창 테두리**에서 일반 창과 위젯의 색상과 두께(1~4px)를 바꾼다. 위젯에서 설정을 열려면 작업 표시줄 달력 아이콘을 우클릭해 **달력 편집**을 선택한다. 변경 사항은 이 PC에 저장된다. **기본값으로**를 누르면 짙은 녹색 2px로 돌아간다. Windows 고대비 모드에서는 시스템 색을 사용한다.
 
 Windows 0.7.0부터 작업 표시줄 알림 영역의 달력 아이콘을 오른쪽 클릭하고 **바탕화면 위젯**을 선택한다. 처음에는 기존 일반 창을 유지한다.
 
@@ -129,7 +129,7 @@ Windows 0.7.0부터 작업 표시줄 알림 영역의 달력 아이콘을 오른
 
 ### 달력 창 사용법
 
-0.7.2 새 설치본은 Windows x64와 WebView2 Runtime을 사용한다. .NET Desktop Runtime은 구버전 실행기를 사용할 때만 필요하다. 새 PC에서 설치 프로그램을 실행하고 주소를 입력한 뒤 승인받는다. 같은 Windows 계정과 서버 주소에서 기존 설치본을 교체하면 달력의 WebView2 프로필과 `window.json`을 이어 쓴다. 새 앱은 처음 설치한 폴더의 기본 실행기를 유지하고 업데이트를 사용자별 폴더에서 검증한다. 오류가 나면 직전 정상 버전으로 돌아간다.
+0.7.3 새 설치본은 Windows x64와 WebView2 Runtime을 사용한다. .NET Desktop Runtime은 구버전 실행기를 사용할 때만 필요하다. 새 PC에서 설치 프로그램을 실행하고 주소를 입력한 뒤 승인받는다. 같은 Windows 계정과 서버 주소에서 기존 설치본을 교체하면 달력의 WebView2 프로필과 `window.json`을 이어 쓴다. 새 앱은 처음 설치한 폴더의 기본 실행기를 유지하고 업데이트를 사용자별 폴더에서 검증한다. 오류가 나면 직전 정상 버전으로 돌아간다.
 
 - 제작용 windows 폴더에서 `CALENDAR_ORIGIN`이 없으면 번들한 www 폴더의 예시 일정으로 시작한다. 설치 ZIP에는 예시 자료가 포함되지 않는다. 미리보기에서 바꾼 예시 일정은 앱을 종료하면 사라진다. 창의 위치·크기·불투명도는 다음 실행에 유지된다.
 - 실제 공유 달력은 아래 서버를 준비하고 Windows 앱을 시작할 때 같은 HTTPS 주소를 `CALENDAR_ORIGIN`에 지정한다. 이미 실행 중이면 알림 영역에서 앱을 종료한 뒤 다시 연다. 기기 연결 화면에 초대 링크를 붙여넣고 초대 방식에 따라 연결한다.
@@ -198,7 +198,7 @@ Windows 0.6.0 이상에서 달력 소유자가 **기기 설정 → 올해 일정
 - CalendarTask에서 **설정 복사**를 누른 다음 Windows 작업 표시줄에서 둘이 쓰는 달력 아이콘을 우클릭한다. **CalendarTask 연결 → 예**를 눌러 연결 키를 현재 Windows 계정으로 보호해 저장한다. 설정에는 접근 키가 들어 있으므로 채팅과 소스에 붙여 넣지 말고 클립보드 기록에서도 삭제한다. 다시 연결하려면 같은 과정을 반복한다. 연결을 해제하려면 **CalendarTask 연결 → 아니요**를 선택한다.
 - 이 PC에서 처음 연결하는 서버는 Windows의 확인 창에서 대상 주소를 확인한 후 허용한다. 승인한 서버에서만 버튼을 눌러 가져올 수 있다. 별도의 상시 조회는 없다.
 - 파일 가져오기와 중복 기록을 함께 사용한다. 이전에 가져온 항목은 양쪽에서 편집하거나 삭제한 뒤에도 같은 원본으로 다시 추가되지 않는다. 원본의 날짜나 문구, 완료 여부를 바꾸면 별개의 항목으로 인식할 수 있다. 글자색은 제거하고 완료 표시는 한국어 내보내기 형식인 ‘(완료)’로 가져온다.
-- Windows 0.7.2은 제조사 서명을 확인한 CalendarTask 3.34.328.9898 및 3.34.332.9966 연동 프로그램만 실행한다. 버전이 달라지거나 한도(1,500건 또는 변환한 텍스트 256 KiB)를 초과하면 **전체 기간 가져오기**를 사용한다. 도중에 읽기가 실패하면 수집된 일부를 전송하지 않는다.
+- Windows 0.7.3은 제조사 서명을 확인한 CalendarTask 3.34.328.9898 및 3.34.332.9966 연동 프로그램만 실행한다. 버전이 달라지거나 한도(1,500건 또는 변환한 텍스트 256 KiB)를 초과하면 **전체 기간 가져오기**를 사용한다. 도중에 읽기가 실패하면 수집된 일부를 전송하지 않는다.
 
 ### CalendarTask 전체 기간 가져오기
 
