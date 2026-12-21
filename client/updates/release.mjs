@@ -1,5 +1,5 @@
 // Increase this version for each published set of calendar features.
-export const version = '0.3.4'
+export const version = '0.3.5'
 export const changes = [
-  '친구의 아이폰과 집 PC에 각각 간편 초대를 발급할 수 있어요. 친구는 링크와 별도로 받은 6자리 번호로 연결해요.',
+  '등록된 친구가 같은 간편 초대 링크와 6자리 번호로 기기를 추가할 수 있어요. 소유자는 간편 초대를 언제든 해제할 수 있어요.',
 ]

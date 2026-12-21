@@ -18,6 +18,7 @@ const desktopZip = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x88, 0x19])
 const {publicKey, privateKey} = generateKeyPairSync('ec', {namedCurve:'P-256'})
 const desktopKey = publicKey.export({type:'spki', format:'der'}).toString('base64')
 let desktopRelease, tamperManifest, tamperPackage, desktopDownloads = 0
+let quickInvite = null
 function publishDesktop(newVersion) {
   const payload = Buffer.from(JSON.stringify({
     version:newVersion, size:desktopZip.length, sha256:createHash('sha256').update(desktopZip).digest('hex'),
@@ -63,8 +64,12 @@ const server=createServer((req,res)=>{
     return
   }
   if(path==='/api/decide'){approval=false;return json({})}
+  if(path==='/api/invite'&&req.method==='POST'){
+    quickInvite={id:'quick-test',name:'친구'}
+    return json({id:quickInvite.id,invite:'A'.repeat(43),pin:'654321'})
+  }
   if(path==='/api/events')return json({events:[],members:[user],sharedEditing:true})
-  if(path==='/api/access')return json({requests:approval?[{id:'test',code:'654321',purpose:'join',name:'친구',target:'friend',deviceName:'휴대폰',expires:Date.now()+60000}]:[],invites:[],devices:[user]})
+  if(path==='/api/access')return json({requests:approval?[{id:'test',code:'654321',purpose:'join',name:'친구',target:'friend',deviceName:'휴대폰',expires:Date.now()+60000}]:[],invites:[],devices:[user],friendName:'친구',quickInvite})
   if(path==='/api/holidays')return json({days:[],holidays:[],source:'test'})
   if(path==='/api/stream'){res.writeHead(200,{'Content-Type':'text/event-stream'});res.write('event: ready\ndata: {}\n\n');return}
   res.writeHead(404).end()
@@ -380,14 +385,24 @@ try{
   approval=true
   await page.reload()
   await page.locator('#requests form').waitFor()
+  await page.getByRole('button',{name:'기기 초대'}).click()
+  await page.getByLabel('초대 방식').selectOption('1')
+  await page.getByRole('button',{name:'간편 초대 만들기'}).click()
+  await page.locator('#issued-quick').waitFor()
   publish(5)
   await online()
   await status('기기 연결이 끝나면')
   await page.getByLabel('통화로 확인한 숫자').fill('654321')
   await page.getByRole('button',{name:'승인',exact:true}).click()
+  await page.locator('#requests form').waitFor({state:'hidden'})
+  assert.equal(await page.locator('#update-current').textContent(),change(4))
+  await page.getByRole('button',{name:'링크와 번호 숨기기'}).click()
   await atVersion(change(5))
+  await page.locator('#active-quick').waitFor()
+  assert.equal(await page.locator('#link-quick').count(),0)
   assert.equal(approval,false)
-  console.log('delayed POST and approval blocked swap until completion')
+  quickInvite=null
+  console.log('delayed POST, approval and visible invite blocked swap until the invite was hidden')
   const fallback=await browser.newPage()
   await fallback.addInitScript(()=>{delete Navigator.prototype.serviceWorker})
   signedIn=false

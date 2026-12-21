@@ -203,7 +203,7 @@ export function calendarServer({db,tls,origin,holidays}){
       }else{
         if(user.role!=='owner')fail(403,'소유자만 관리할 수 있어요.');
         switch(path){
-          case '/api/invite': result=access.invite(user,{target:b.target,name:b.name,purpose:b.purpose,durationMinutes:b.durationMinutes,quickDevice:b.quickDevice});break;
+          case '/api/invite': result=access.invite(user,{target:b.target,name:b.name,purpose:b.purpose,durationMinutes:b.durationMinutes,quick:b.quick,quickDevice:b.quickDevice,replaceQuickId:b.replaceQuickId});break;
           case '/api/cancel': access.cancel(user,b.id);break;
           case '/api/decide':
             if(typeof b.approve!=='boolean')fail(400,'승인 여부가 필요합니다.');

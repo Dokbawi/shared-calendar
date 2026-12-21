@@ -317,37 +317,33 @@ test('local Worker protects access, syncs two people and persists across restart
   await detail(owner, friendOnly.id, 404)
   await save(friend, {id: ownerOnly.id, version: 1, requestId: randomUUID(), title: 'Forbidden edit'}, 404)
 
-  const quickOptions = quickDevice => ({target:'friend', purpose:'device', durationMinutes:60, quickDevice})
-  const beforeQuick = Date.now()
-  const quickPhone = await owner.api('/api/invite', quickOptions('iphone'))
+  const quickOptions = {target:'friend', purpose:'device', quick:true}
+  await owner.api('/api/invite',{target:'friend',purpose:'device',durationMinutes:60,quickDevice:'iphone'},409)
+  const issued = await owner.api('/api/invite', quickOptions)
   await ownerStream.next('access')
-  const quickHome = await owner.api('/api/invite', quickOptions('home'))
-  await ownerStream.next('access')
+  await owner.api('/api/invite', quickOptions, 409)
   const newPhone = browser(call)
   const newHome = browser(call)
-  const redeem = (client, issued, deviceName, pin, status = 200) => client.api('/api/request',
+  const redeem = (client, deviceName, pin, status = 200) => client.api('/api/request',
     {invite:issued.invite, deviceName, pin}, status,
     {headers:{'CF-Connecting-IP':client===newPhone?'192.0.2.10':'192.0.2.11'}})
-  const quickSummaries = (await owner.api('/api/access')).invites
-  for(const [issued,slot] of [[quickPhone,'iphone'],[quickHome,'home']]){
-    assert.match(issued.pin,/^\d{6}$/)
-    assert.ok(issued.expires>=beforeQuick+3_600_000&&issued.expires<=Date.now()+3_600_000)
-    assert.deepEqual(quickSummaries.find(item=>item.id===issued.id),{
-      id:issued.id,target:'friend',purpose:'device',name:friendUser.name,
-      expires:issued.expires,quickDevice:slot,
-    })
-  }
-  await redeem(newPhone,quickPhone,'Friend iPhone',undefined,400)
-  await redeem(newPhone,quickPhone,'Friend iPhone',quickHome.pin,400)
+  assert.match(issued.pin,/^\d{6}$/)
+  assert.deepEqual((await owner.api('/api/access')).quickInvite,{id:issued.id,name:friendUser.name})
+  await redeem(newPhone,'Friend iPhone',undefined,400)
+  await redeem(newPhone,'Friend iPhone',issued.pin==='000000'?'000001':'000000',400)
   assert.equal(await who(newPhone),null)
-  assert.deepEqual(await redeem(newPhone,quickPhone,'Friend iPhone',quickPhone.pin),{connected:true})
+  assert.deepEqual(await redeem(newPhone,'Friend iPhone',issued.pin),{connected:true})
   await ownerStream.next('access')
   await friendStream.next('devices')
-  await redeem(anonymous,quickPhone,'Replay',quickPhone.pin,410)
-  assert.deepEqual(await redeem(newHome,quickHome,'Friend home PC',quickHome.pin),{connected:true})
+  assert.deepEqual(await redeem(newHome,'Friend home PC',issued.pin),{connected:true})
   await ownerStream.next('access')
   await friendStream.next('devices')
   assert.deepEqual((await owner.api('/api/access')).invites,[])
+  assert.equal((await owner.api('/api/access')).quickInvite.id,issued.id)
+  await owner.api('/api/cancel',{id:issued.id})
+  await ownerStream.next('access')
+  await redeem(anonymous,'Invite revoked',issued.pin,410)
+  assert.equal((await owner.api('/api/access')).quickInvite,null)
 
   assert.equal(friendOnly.authorId,friendUser.memberId)
   assert.equal(friendOnly.updatedBy,friendUser.memberId)
@@ -367,7 +363,7 @@ test('local Worker protects access, syncs two people and persists across restart
     await friendStream.next('events')
   }
   await ownerStream.quiet()
-  t.diagnostic('Independent quick invites, cross-PIN rejection, connected-device signals, and one private identity across three friend devices')
+  t.diagnostic('Persistent quick invite, wrong PIN rejection, admin revocation and one private identity across three friend devices')
 
   const create = {date, title: 'Shared plan', requestId: randomUUID()}
   const [created, duplicate] = await Promise.all([save(owner, create), save(owner, create)])

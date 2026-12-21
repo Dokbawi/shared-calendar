@@ -6,8 +6,7 @@ const app=document.querySelector('#app'), status=document.querySelector('#status
 let stream,me,waiting,claimTimer,lastInfo,schedule,reconnectTimer,disposeUpdates,calendarImport;
 let updateBlockingRequests=0;
 let accessRefresh=0,startRequest=0;
-const issuedQuick=new Map();
-const quickDevices=new Map([['iphone','아이폰'],['home','집 PC']]);
+let issuedQuick;
 function takeInvite(){
   const invite=new URLSearchParams(location.hash.slice(1)).has('invite')?location.href:'';
   if(location.hash)history.replaceState(null,'','/');
@@ -22,14 +21,8 @@ const counter=expires=>'<span class="countdown" data-until="'+Number(expires)+'"
 let tickTimer
 function tick(){
   clearTimeout(tickTimer)
+  if(document.hidden)return;
   const now=Date.now();
-  for(const [slot,invite] of issuedQuick){
-    if(invite.expires<=now)clearQuick(slot);
-  }
-  if(document.hidden){
-    if(issuedQuick.size)tickTimer=setTimeout(tick,Math.max(0,Math.min(...Array.from(issuedQuick.values(),i=>i.expires))-now));
-    return;
-  }
   let live=false
   for(const timer of app.querySelectorAll('[data-until]')){
     const left=Math.max(0,Math.ceil((Number(timer.dataset.until)-now)/1000));
@@ -64,7 +57,7 @@ function connect(invite=''){
   clearTimeout(tickTimer)
   document.getElementById('jump-access').hidden=true
   app.innerHTML='<h1>기기 연결</h1><p class="muted">홈 화면에 설치하려면 먼저 브라우저 메뉴에서 홈 화면에 추가한 뒤, 그 앱에 초대 링크를 붙여넣으세요.</p>'+
-    '<form id="connect"><label>일회용 초대 링크<input type="password" name="invite" autocomplete="off" required placeholder="받은 링크 붙여넣기"></label>'+
+    '<form id="connect"><label>초대 링크<input type="password" name="invite" autocomplete="off" required placeholder="받은 링크 붙여넣기"></label>'+
     '<label id="connect-pin" hidden>간편 초대 6자리 번호<input type="password" name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" disabled placeholder="별도로 받은 번호"></label>'+device+
     '<button class="primary">연결 요청</button></form>'+
     '<details><summary>소유자 기기 복구</summary><p>이전 소유자 기기와 초대가 모두 해제됩니다. 새 복구 코드를 안전하게 보관하세요.</p>'+
@@ -74,7 +67,7 @@ function connect(invite=''){
   configureConnect();
 }
 function disconnect(){
-  clearQuickInvites();
+  clearQuick();
   stream?.close();stream=null;clearTimeout(claimTimer);clearTimeout(reconnectTimer);
   disposeUpdates?.();disposeUpdates=null;
   calendarImport?.dispose();calendarImport=null;
@@ -87,7 +80,7 @@ function readInvite(value){
   try{url=new URL(value)}catch{}
   const params=new URLSearchParams(url?.hash.slice(1));
   const invite=params.get('invite');
-  if(url?.origin!==location.origin||!invite)throw Error('이 달력의 일회용 초대 링크를 넣어 주세요.');
+  if(url?.origin!==location.origin||!invite)throw Error('이 달력의 초대 링크를 넣어 주세요.');
   return {invite,quick:params.get('quick')==='1'};
 }
 function configureConnect(reset=false){
@@ -100,30 +93,29 @@ function configureConnect(reset=false){
   pin.disabled=!quick;
   pin.required=quick;
 }
-function clearQuick(slot){
-  issuedQuick.delete(slot);
-  const card=el('issued-'+slot);
+function clearQuick(){
+  issuedQuick=null;
+  const card=el('issued-quick');
   if(card){
     card.replaceChildren();
     card.hidden=true;
   }
 }
-function clearQuickInvites(){
-  for(const slot of issuedQuick.keys())clearQuick(slot);
-}
-function showQuick(slot,data){
-  const card=el('issued-'+slot);
-  issuedQuick.set(slot,data);
-  card.innerHTML='<header><h2>'+quickDevices.get(slot)+' 간편 초대</h2>'+counter(data.expires)+'</header>'+
-    '<label>한 번만 사용하는 링크<textarea id="link-'+slot+'" readonly rows="3"></textarea></label>'+
-    '<p>링크를 보낸 뒤 6자리 번호는 통화 등 다른 수단으로 전달하세요.</p>'+
-    '<div class="actions">'+button('초대 링크 복사','copy-quick-link',slot)+button('6자리 번호 보기','show-pin',slot)+
-    button('초대 취소','cancel',data.id)+'</div>'+
-    '<div id="reveal-'+slot+'" hidden><label>6자리 번호<input id="pin-'+slot+'" readonly autocomplete="off"></label>'+
-    '<div class="actions">'+button('번호 복사','copy-pin',slot)+button('번호 숨기기','hide-pin',slot)+'</div></div>';
-  el('link-'+slot).value=location.origin+'/#invite='+data.invite+'&quick=1';
+function showQuick(data){
+  if(!/^[A-Za-z0-9_-]{43}$/.test(data.invite??'')||!/^[0-9]{6}$/.test(data.pin??'')){
+    throw Error('간편 초대를 받지 못했어요. 서버 업데이트를 확인해 주세요.');
+  }
+  issuedQuick=data;
+  const card=el('issued-quick');
+  card.innerHTML='<h2>간편 초대 링크와 번호</h2>'+
+    '<label>간편 초대 링크<textarea id="link-quick" readonly rows="3"></textarea></label>'+
+    '<p>링크를 보낸 뒤 6자리 번호는 통화 등 다른 수단으로 전달하세요. 전달을 마치면 링크와 번호를 숨겨 주세요. 다시 보려면 교체해야 합니다.</p>'+
+    '<div class="actions">'+button('초대 링크 복사','copy-quick-link')+button('6자리 번호 보기','show-pin')+
+    button('링크와 번호 숨기기','close-quick')+'</div>'+
+    '<div id="reveal-quick" hidden><label>6자리 번호<input id="pin-quick" readonly autocomplete="off"></label>'+
+    '<div class="actions">'+button('번호 복사','copy-pin')+button('번호 숨기기','hide-pin')+'</div></div>';
+  el('link-quick').value=location.origin+'/#invite='+data.invite+'&quick=1';
   card.hidden=false;
-  tick();
 }
 async function claim(){
   const current=waiting;
@@ -145,15 +137,20 @@ function showPending(data){
   tick();claim();
 }
 function renderOwner(){
-  const {requests,devices,invites}=lastInfo;
+  const {requests,devices,invites,quickInvite}=lastInfo;
   el('requests').innerHTML=requests.map(r=>'<section class="approval"><header><h2>기기 연결 승인</h2>'+counter(r.expires)+'</header>'+
     '<p>'+(r.target==='owner'?'소유자 권한 · ':'친구 · ')+esc(r.name)+' · '+esc(r.deviceName)+(r.purpose==='join'?' · 첫 참여':' · 기기 추가')+'</p><p class="code">'+pretty(r.code)+'</p><form id="verify-'+esc(r.id)+'" data-request="'+esc(r.id)+'">'+
     '<label>통화로 확인한 숫자<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="off" placeholder="6자리"></label>'+
     '<div class="actions">'+button('거절','reject',r.id)+'<button class="primary">승인</button></div></form></section>').join('');
-  el('invites').innerHTML=invites.filter(i=>issuedQuick.get(i.quickDevice)?.id!==i.id).map(i=>'<section class="approval"><header><h2>'+(i.target==='owner'?'소유자 권한 · ':'친구 · ')+esc(i.name)+
-    (quickDevices.has(i.quickDevice)?' · '+quickDevices.get(i.quickDevice)+' 간편 초대':' 초대')+'</h2>'+counter(i.expires)+'</header>'+
-    (quickDevices.has(i.quickDevice)?'<p>링크와 번호가 필요하면 이 기기용 초대를 다시 발급하세요.</p>':'')+
+  el('invites').innerHTML=invites.map(i=>'<section class="approval"><header><h2>'+
+    (i.target==='owner'?'소유자 권한 · ':'친구 · ')+esc(i.name)+' 초대</h2>'+counter(i.expires)+'</header>'+
     '<div class="actions">'+button('초대 취소','cancel',i.id)+'</div></section>').join('');
+  el('active-quick').hidden=!quickInvite;
+  el('active-quick').innerHTML=quickInvite?'<h2>친구 · '+esc(quickInvite.name)+' 간편 초대 사용 중</h2>'+
+    '<p>같은 링크와 6자리 번호로 기기를 추가할 수 있어요. 해제하면 새 기기 연결이 막혀요. 이미 연결된 기기는 아래 목록에서 따로 해제할 수 있어요.</p>'+
+    '<div class="actions">'+button('간편 초대 교체','replace-quick',quickInvite.id)+
+    button('간편 초대 해제','revoke-quick',quickInvite.id)+'</div>':'';
+  configureInviteMethod();
   el('devices').innerHTML=devices.map(d=>'<li><div>'+esc(d.deviceName)+'<small>'+esc(d.name)+' · '+(me.id===d.id?'이 기기':'연결됨')+'</small></div>'+
     (me.id===d.id?'':button('해제','revoke',d.id))+'</li>').join('');
   el('removeFriend').hidden=!lastInfo.friendName;
@@ -164,9 +161,7 @@ async function refresh(){
   const current=me, revision=++accessRefresh;
   const data=await api('access');
   if(current!==me||revision!==accessRefresh)return;
-  for(const [slot,invite] of issuedQuick){
-    if(!data.invites.some(i=>i.id===invite.id))clearQuick(slot);
-  }
+  if(issuedQuick&&data.quickInvite?.id!==issuedQuick.id)clearQuick();
   if(JSON.stringify(lastInfo)===JSON.stringify(data))return;
   lastInfo=data;
   if(!data.invites.some(i=>String(i.id)===el('issued').dataset.invite)){
@@ -176,7 +171,7 @@ async function refresh(){
 }
 function canUpdate(){
   if(!me||waiting||updateBlockingRequests||calendarImport?.isBusy())return false;
-  if(Array.from(issuedQuick.values()).some(i=>i.expires>Date.now()))return false;
+  if(issuedQuick)return false;
   if(app.querySelector('dialog[open],#invite:not([hidden]),#recover,#connect'))return false;
   const now=Date.now();
   return !Array.from(app.querySelectorAll('#issued:not([hidden]),#requests [data-until]')).some(node=>
@@ -196,14 +191,16 @@ async function dashboard(websocket){
     '<p class="shared-editing-status" id="shared-editing-status" role="status"></p></section>'+importPanel:'')+
    (owner?'<form id="invite" hidden><label>연결할 사람<select name="target"><option value="friend">친구</option><option value="owner">나</option></select></label>'+
     '<label>초대 용도<select name="purpose"><option value="join">친구 첫 참여</option><option value="device">기존 멤버의 기기 추가</option></select></label>'+
-    '<label id="invite-method" hidden>초대 방식<select name="quickDevice" disabled><option value="">일반 초대</option><option value="iphone">아이폰 간편 초대</option><option value="home">집 PC 간편 초대</option></select></label>'+
+    '<label id="invite-method" hidden>초대 방식<select name="quick" disabled><option value="">일반 초대</option><option value="1">간편 초대</option></select></label>'+
     '<label id="invite-duration" hidden>초대 유효 시간<select name="durationMinutes" disabled><option value="10">10분</option><option value="60">1시간</option></select></label>'+
     '<label id="name">친구 이름<input name="name" maxlength="24" placeholder="첫 초대 시 입력"></label>'+
     '<p id="normal-invite-help" class="muted">같은 사람에게 일반 초대를 재발급하면 이전 일반 초대와 대기 요청이 취소됩니다. 내 기기용 링크는 친구에게 보내지 마세요.</p>'+
-    '<p id="quick-invite-help" class="muted" hidden>유효 시간 1시간. 친구가 링크와 별도로 받은 6자리 번호를 입력하면 바로 연결돼요. 같은 기기용 링크를 다시 만들면 그 기기의 이전 링크는 취소돼요.</p>'+
-    '<button class="primary">일회용 초대 만들기</button></form>'+
+    '<p id="quick-invite-help" class="muted" hidden>해제할 때까지 같은 링크와 별도로 받은 번호로 새 기기를 연결할 수 있어요. 번호를 5번 틀리면 링크가 무효가 돼요.</p>'+
+    '<p id="active-quick-hint" class="muted" hidden>이미 간편 초대가 있어요. 기존 링크를 쓰거나 아래에서 교체하세요.</p>'+
+    '<button class="primary" id="invite-submit">일회용 초대 만들기</button></form>'+
     '<section id="issued" class="approval" hidden><label>한 번만 사용하는 링크<textarea id="link" readonly rows="3"></textarea></label>'+button('초대 링크 복사','copy-link')+'</section>'+
-    '<section id="issued-iphone" class="approval quick-issue" hidden></section><section id="issued-home" class="approval quick-issue" hidden></section>'+
+    '<section id="issued-quick" class="approval quick-issue" hidden></section>'+
+    '<section id="active-quick" class="approval quick-issue" hidden></section>'+
     '<div id="requests"></div><div id="invites"></div><section class="line"><h2>연결된 기기</h2><ul class="devices" id="devices"></ul></section>':'')+
     '<div class="device-alert"><label>이 기기 미리 알림<select id="device-reminder"><option value="">끄기</option><option value="10">10분 전</option><option value="30">30분 전</option><option value="60">1시간 전</option></select></label><p class="muted" role="status" id="alert-status"></p></div>'+
     updatePanel+installGuide+
@@ -324,8 +321,8 @@ function configureInvite(){
   f.purpose.value=join?'join':'device';
   for(const option of f.purpose.options)option.disabled=option.value!==f.purpose.value;
   el('invite-method').hidden=!friend||join;
-  f.quickDevice.disabled=!friend||join;
-  f.quickDevice.value='';
+  f.quick.disabled=!friend||join;
+  f.quick.value='';
   f.durationMinutes.value='10';
   configureInviteMethod();
   el('name').hidden=!join;
@@ -334,11 +331,16 @@ function configureInvite(){
 }
 function configureInviteMethod(){
   const f=el('invite').elements;
-  const quick=Boolean(f.quickDevice.value)&&!f.quickDevice.disabled;
-  el('invite-duration').hidden=quick||f.quickDevice.disabled;
-  f.durationMinutes.disabled=quick||f.quickDevice.disabled;
+  const quick=Boolean(f.quick.value)&&!f.quick.disabled;
+  el('invite-duration').hidden=quick||f.quick.disabled;
+  f.durationMinutes.disabled=quick||f.quick.disabled;
   el('normal-invite-help').hidden=quick;
   el('quick-invite-help').hidden=!quick;
+  const active=quick&&Boolean(lastInfo?.quickInvite);
+  el('active-quick-hint').hidden=!active;
+  const submit=el('invite-submit');
+  submit.hidden=active;
+  submit.textContent=quick?'간편 초대 만들기':'일회용 초대 만들기';
 }
 app.addEventListener('input',e=>{
   if(e.target.form?.id==='connect'&&e.target.name==='invite')configureConnect(true);
@@ -346,7 +348,7 @@ app.addEventListener('input',e=>{
 app.addEventListener('change',e=>{
   if(e.target.form?.id!=='invite')return;
   if(e.target.name==='target')configureInvite();
-  if(e.target.name==='quickDevice')configureInviteMethod();
+  if(e.target.name==='quick')configureInviteMethod();
 });
 app.addEventListener('submit',async e=>{
   const f=e.target;
@@ -368,15 +370,16 @@ app.addEventListener('submit',async e=>{
       app.querySelector('textarea').value=data.recovery;
     }else if(f.id==='invite'){
       const current=me;
-      const quickDevice=quickDevices.has(b.quickDevice)?b.quickDevice:undefined;
-      const data=await api('invite',{target:b.target,purpose:b.purpose,name:b.purpose==='join'?b.name.trim():undefined,
-        durationMinutes:quickDevice?60:b.durationMinutes===undefined?undefined:Number(b.durationMinutes),quickDevice});
+      const quick=b.quick==='1';
+      const options=quick?{quick:true}:{
+        name:b.purpose==='join'?b.name.trim():undefined,
+        durationMinutes:b.durationMinutes===undefined?undefined:Number(b.durationMinutes),
+      };
+      const data=await api('invite',{target:b.target,purpose:b.purpose,...options});
       if(current!==me||!f.isConnected)return;
       f.hidden=true;
-      if(quickDevice){
-        if(!/^[0-9]{6}$/.test(data.pin??''))throw Error('간편 초대 번호를 받지 못했어요. 새로 발급하세요.');
-        showQuick(quickDevice,data);
-        if(lastInfo)renderOwner();
+      if(quick){
+        showQuick(data);
       }else{
         el('issued').dataset.invite=data.id;
         el('issued').hidden=false;
@@ -407,14 +410,10 @@ app.addEventListener('click',async e=>{
       await navigator.clipboard.writeText(action==='copy-link'?el('link').value:location.origin+'/');
       notice('복사했습니다.');
     }else if(['show-pin','hide-pin','copy-pin','copy-quick-link'].includes(action)){
-      const issued=issuedQuick.get(id);
-      if(!issued||issued.expires<=Date.now()){
-        clearQuick(id);
-        throw Error('만료된 초대예요. 새로 발급하세요.');
-      }
-      const reveal=el('reveal-'+id),field=el('pin-'+id);
+      if(!issuedQuick)throw Error('링크와 번호가 필요하면 간편 초대를 교체하세요.');
+      const reveal=el('reveal-quick'),field=el('pin-quick');
       if(action==='show-pin'){
-        field.value=issued.pin;
+        field.value=issuedQuick.pin;
         reveal.hidden=false;
         btn.hidden=true;
         field.focus();
@@ -423,13 +422,38 @@ app.addEventListener('click',async e=>{
       if(action==='hide-pin'){
         field.value='';
         reveal.hidden=true;
-        const show=el('issued-'+id).querySelector('[data-action="show-pin"]');
+        const show=el('issued-quick').querySelector('[data-action="show-pin"]');
         show.hidden=false;
         show.focus();
         return;
       }
-      await navigator.clipboard.writeText(action==='copy-pin'?issued.pin:el('link-'+id).value);
+      await navigator.clipboard.writeText(action==='copy-pin'?issuedQuick.pin:el('link-quick').value);
       notice('복사했습니다.');
+    }else if(action==='close-quick'){
+      clearQuick();
+      el('active-quick').querySelector('button')?.focus();
+    }else if(action==='replace-quick'){
+      if(!confirm('간편 초대를 교체할까요? 이전 링크와 번호로는 새 기기를 연결할 수 없어요.'))return;
+      const current=me;
+      btn.disabled=true;
+      try{
+        const data=await api('invite',{target:'friend',purpose:'device',quick:true,replaceQuickId:id});
+        if(current===me)showQuick(data);
+      }finally{
+        btn.disabled=false;
+        await refresh().catch(()=>{});
+      }
+    }else if(action==='revoke-quick'){
+      if(confirm('간편 초대를 해제할까요? 연결된 기기는 기기 목록에서 관리할 수 있어요.')){
+        btn.disabled=true;
+        try{
+          await api('cancel',{id});
+          if(issuedQuick?.id===id)clearQuick();
+        }finally{
+          btn.disabled=false;
+          await refresh().catch(()=>{});
+        }
+      }
     }else if(action==='resume')await start();
     else if(action==='logout'){
       if(!confirm('다시 연결하려면 다른 소유자 기기나 복구 코드가 필요해요. 연결을 끊을까요?'))return;
@@ -457,6 +481,6 @@ window.addEventListener('hashchange',()=>{
     void start(invite);
   }
 });
-window.addEventListener('pagehide',clearQuickInvites);
+window.addEventListener('pagehide',clearQuick);
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 void start(takeInvite());

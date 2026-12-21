@@ -16,7 +16,7 @@ try{
     return p;
   }
   async function request(p,invite,device){
-    await p.getByLabel('일회용 초대 링크').fill(invite);
+    await p.getByLabel('초대 링크',{exact:true}).fill(invite);
     await p.locator('#connect input[name=deviceName]').fill(device);
     await p.getByRole('button',{name:'연결 요청'}).click();
   }
