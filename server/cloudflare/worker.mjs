@@ -220,13 +220,16 @@ export class CalendarRoom extends DurableObject {
       }
       this.notify('access')
       return json(result)
-    } catch(error) {return failure(error,url)}
+    } catch(error) {
+      if(error.inviteRemoved) this.notify('access')
+      return failure(error,url)
+    }
   }
   join(path,body,cookies) {
     const headers=new Headers()
     let result
     if(path==='/api/request'){
-      result=this.access.request(body.invite,body.deviceName)
+      result=this.access.request(body.invite,body.deviceName,body.pin)
       if(result.pending) {
         const seconds=Math.max(0,Math.ceil((result.expires-Date.now())/1000))
         headers.append('Set-Cookie',sessionCookie('claim',result.pending,seconds))

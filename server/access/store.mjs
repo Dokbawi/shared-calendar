@@ -1,6 +1,8 @@
-import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 
 const MINUTE_MS = 60 * 1000
+const QUICK_MINUTES = 60
+const QUICK_PIN_ATTEMPTS = 5
 const SESSION_MS = 90 * 24 * 60 * 60 * 1000
 export const sharedImportOwner = '@shared-import-owner'
 
@@ -30,6 +32,10 @@ function token() {
 function hash(value) {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value)) return null
   return createHash('sha256').update(value).digest('hex')
+}
+
+function quickProof(invite, pin) {
+  return createHash('sha256').update(invite).update(':').update(pin).digest('hex')
 }
 
 export class Access {
@@ -62,6 +68,16 @@ export class Access {
         device_name TEXT,
         automatic INTEGER NOT NULL,
         approved INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS access_quick_invites (
+        slot TEXT PRIMARY KEY CHECK (slot IN ('iphone', 'home')),
+        id TEXT NOT NULL UNIQUE,
+        member_id TEXT NOT NULL REFERENCES access_members (id) ON DELETE CASCADE,
+        expires INTEGER NOT NULL,
+        invite_hash TEXT NOT NULL UNIQUE,
+        proof_hash TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0
       ) STRICT;
 
       CREATE TABLE IF NOT EXISTS access_devices (
@@ -117,6 +133,22 @@ export class Access {
       removeInviteById: db.prepare('DELETE FROM access_invites WHERE id = ?'),
       removeInviteByTarget: db.prepare('DELETE FROM access_invites WHERE target = ?'),
       clearInvites: db.prepare('DELETE FROM access_invites'),
+      addQuickInvite: db.prepare(`
+        INSERT INTO access_quick_invites (slot, id, member_id, expires, invite_hash, proof_hash)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(slot) DO UPDATE SET id = excluded.id, member_id = excluded.member_id,
+          expires = excluded.expires, invite_hash = excluded.invite_hash,
+          proof_hash = excluded.proof_hash, attempts = 0
+      `),
+      quickInviteByHash: db.prepare('SELECT * FROM access_quick_invites WHERE invite_hash = ? AND expires > ?'),
+      countWrongPin: db.prepare('UPDATE access_quick_invites SET attempts = attempts + 1 WHERE id = ?'),
+      removeQuickInvite: db.prepare('DELETE FROM access_quick_invites WHERE id = ?'),
+      clearQuickInvites: db.prepare('DELETE FROM access_quick_invites'),
+      quickInvites: db.prepare(`
+        SELECT q.id, 'friend' AS target, 'device' AS purpose, m.name, q.expires, q.slot AS quickDevice
+        FROM access_quick_invites AS q JOIN access_members AS m ON m.id = q.member_id
+        WHERE m.role = 'friend' AND q.expires > ? ORDER BY q.expires, q.slot
+      `),
       addDevice: db.prepare(`
         INSERT INTO access_devices (id, member_id, device_name, session_hash, expires)
         VALUES (?, ?, ?, ?, ?)
@@ -180,6 +212,32 @@ export class Access {
     return { id, invite, expires }
   }
 
+  #newQuickInvite(slot, memberId, now) {
+    const invite = token()
+    const id = randomUUID()
+    const expires = now + QUICK_MINUTES * MINUTE_MS
+    // Use disjoint PIN sets so one live invite cannot accept the other invite's PIN.
+    const pin = String(randomInt(500_000) * 2 + Number(slot === 'home')).padStart(6, '0')
+    this.#sql.addQuickInvite.run(slot, id, memberId, expires, hash(invite), quickProof(invite, pin))
+    return { id, invite, expires, pin }
+  }
+
+  #requestQuick(entry, invite, pin, deviceName, now) {
+    const friend = this.#sql.member.get('friend')
+    if (friend?.id !== entry.member_id) fail(410, '초대 대상의 등록 상태가 바뀌었습니다. 새 초대를 받아 주세요.')
+    if (pin === undefined || pin === '') fail(400, '별도로 받은 6자리 확인 번호를 입력해 주세요.')
+    if (typeof pin !== 'string' || !/^\d{6}$/.test(pin)) fail(400, '확인 번호를 숫자 6자리로 입력해 주세요.')
+    const proof = Buffer.from(quickProof(invite, pin), 'hex')
+    if (!timingSafeEqual(proof, Buffer.from(entry.proof_hash, 'hex'))) {
+      const remaining = QUICK_PIN_ATTEMPTS - entry.attempts - 1
+      if (remaining === 0) this.#sql.removeQuickInvite.run(entry.id)
+      else this.#sql.countWrongPin.run(entry.id)
+      return { wrongPinRemaining: remaining }
+    }
+    this.#sql.removeQuickInvite.run(entry.id)
+    return this.#newSession(friend.id, deviceName, now)
+  }
+
   #newSession(memberId, deviceName, now) {
     const session = token()
     this.#sql.addDevice.run(randomUUID(), memberId, deviceName, hash(session), now + SESSION_MS)
@@ -205,10 +263,13 @@ export class Access {
     })
   }
 
-  request(invite, deviceName) {
+  request(invite, deviceName, pin) {
     deviceName = label(deviceName, '기기 이름을 80자 이내로 입력해 주세요.')
-    return this.#write(now => {
-      const entry = this.#sql.inviteByHash.get(hash(invite), now)
+    const inviteHash = hash(invite)
+    const result = this.#write(now => {
+      const quick = this.#sql.quickInviteByHash.get(inviteHash, now)
+      if (quick) return this.#requestQuick(quick, invite, pin, deviceName, now)
+      const entry = this.#sql.inviteByHash.get(inviteHash, now)
       if (!entry) fail(410, '초대를 사용할 수 없습니다. 소유자에게 새 초대를 받아 주세요.')
       const member = this.#inviteMember(entry)
       if (entry.automatic) {
@@ -220,6 +281,17 @@ export class Access {
       this.#sql.consumeInvite.run(hash(pending), code, deviceName, entry.id)
       return { pending, code, expires: entry.expires }
     })
+    // Return the rejection after committing the attempt count or deletion.
+    if (result.wrongPinRemaining === 0) {
+      throw Object.assign(new Error('확인 번호가 5번 틀려 초대가 취소됐어요. 새 초대를 받아 주세요.'), {
+        status: 410,
+        inviteRemoved: true,
+      })
+    }
+    if (result.wrongPinRemaining) {
+      fail(400, '확인 번호가 다릅니다. 남은 시도 ' + result.wrongPinRemaining + '회.')
+    }
+    return result
   }
 
   claim(pending) {
@@ -254,17 +326,22 @@ export class Access {
       friendName: this.#sql.member.get('friend')?.name ?? null,
       devices: this.#sql.devices.all(now).map(row => ({ ...row })),
       requests: this.#sql.requests.all(now).map(row => ({ ...row })),
-      invites: this.#sql.invites.all(now).map(row => ({ ...row })),
+      invites: [...this.#sql.invites.all(now), ...this.#sql.quickInvites.all(now)].map(row => ({ ...row })),
     }
   }
 
   invite(user, options) {
     return this.#write(now => {
       const owner = this.#owner(user, now)
-      const { target, purpose, name, durationMinutes = 10 } = options ?? {}
+      const { target, purpose, name, durationMinutes = 10, quickDevice } = options ?? {}
       if (purpose !== 'device' && purpose !== 'join') fail(400, '초대 용도를 선택해 주세요.')
       if (durationMinutes !== 10 && (durationMinutes !== 60 || target !== 'friend' || purpose !== 'device')) {
         fail(400, '1시간 초대는 기존 친구의 기기 추가에서만 선택할 수 있습니다.')
+      }
+      if (quickDevice !== undefined &&
+          (target !== 'friend' || purpose !== 'device' || durationMinutes !== QUICK_MINUTES ||
+           (quickDevice !== 'iphone' && quickDevice !== 'home'))) {
+        fail(400, '간편 초대는 기존 친구의 아이폰과 집 PC에 1시간으로 만들 수 있습니다.')
       }
       if (target === 'owner') {
         if (purpose !== 'device') fail(400, '소유자 초대는 기기 추가에만 사용할 수 있습니다.')
@@ -279,6 +356,7 @@ export class Access {
         ? friend.name
         : label(name, '친구 이름을 80자 이내로 입력해 주세요.')
       if (friend && friendName !== friend.name) fail(409, '등록된 친구 이름을 바꿀 수 없습니다.')
+      if (quickDevice !== undefined) return this.#newQuickInvite(quickDevice, friend.id, now)
       return this.#newInvite(target, purpose, friendName, now, { durationMinutes })
     })
   }
@@ -287,7 +365,9 @@ export class Access {
     this.#write(now => {
       this.#owner(user, now)
       if (typeof id !== 'string') fail(400, '취소할 초대를 선택해 주세요.')
-      if (!this.#sql.removeInviteById.run(id).changes) fail(410, '초대가 이미 끝났습니다.')
+      if (!this.#sql.removeInviteById.run(id).changes && !this.#sql.removeQuickInvite.run(id).changes) {
+        fail(410, '초대가 이미 끝났습니다.')
+      }
     })
   }
 
@@ -341,6 +421,7 @@ export class Access {
 
       this.#sql.removeMemberDevices.run(owner.id)
       this.#sql.clearInvites.run()
+      this.#sql.clearQuickInvites.run()
       const nextRecovery = token()
       this.#sql.rotateRecovery.run(hash(nextRecovery))
       return { ...this.#newSession(owner.id, deviceName, now), recovery: nextRecovery }
@@ -352,6 +433,7 @@ export class Access {
       if (!this.#sql.member.get('owner')) fail(409, '소유자를 먼저 설정해 주세요.')
       this.#sql.clearDevices.run()
       this.#sql.clearInvites.run()
+      this.#sql.clearQuickInvites.run()
       const recovery = token()
       this.#sql.rotateRecovery.run(hash(recovery))
       return { recovery }

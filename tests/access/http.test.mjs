@@ -80,6 +80,38 @@ test('HTTPS two-person access, single use, CSRF, owner checks, live revocation a
   assert.ok(claimAge>600&&claimAge<=3600);
   assert.equal((await call('/api/claim',{pending:pendingDevice.body.pending},pendingDevice.cookie)).body.waiting,true);
   assert.equal((await admin('cancel',{id:extended.body.id})).status,200);
+  const quick=(quickDevice)=>({target:'friend',purpose:'device',durationMinutes:60,quickDevice});
+  assert.equal((await call('/api/invite',quick('iphone'),friend.cookie)).status,403);
+  const phone=await admin('invite',quick('iphone'));
+  const home=await admin('invite',quick('home'));
+  assert.equal(phone.status,200);
+  assert.equal(home.status,200);
+  const summaries=(await admin('access')).body.invites;
+  assert.deepEqual(summaries.map(({quickDevice,id})=>[quickDevice,id]).sort(),[
+    ['home',home.body.id],['iphone',phone.body.id],
+  ]);
+  for(const summary of summaries){
+    assert.ok(!Object.hasOwn(summary,'invite'));
+    assert.ok(!Object.hasOwn(summary,'pin'));
+  }
+  const connectQuick=(issued,pin)=>call('/api/request',{invite:issued.body.invite,deviceName:'추가 기기',pin});
+  assert.equal((await connectQuick(phone)).status,400);
+  assert.equal((await connectQuick(phone,home.body.pin)).status,400);
+  const outcomes=await Promise.all([connectQuick(phone,phone.body.pin),connectQuick(phone,phone.body.pin)]);
+  assert.deepEqual(outcomes.map(result=>result.status).sort(),[200,410]);
+  const authorized=outcomes.find(result=>result.status===200);
+  assert.deepEqual(authorized.body,{connected:true});
+  assert.match(authorized.field,/__Host-dualcal=.*Secure; HttpOnly; SameSite=Strict/);
+  assert.equal((await call('/api/me',null,authorized.cookie)).body.user.memberId,user.memberId);
+  const connectedHome=await connectQuick(home,home.body.pin);
+  assert.deepEqual(connectedHome.body,{connected:true});
+  assert.equal((await call('/api/me',null,connectedHome.cookie)).body.user.memberId,user.memberId);
+  assert.deepEqual((await admin('access')).body.requests,[]);
+  // Keep the existing revocation assertions scoped to the initial friend device.
+  for(const connection of [authorized,connectedHome]){
+    const device=(await call('/api/me',null,connection.cookie)).body.user;
+    assert.equal((await admin('revoke',{id:device.id})).status,200);
+  }
   const importFile={action:'preview',text:'[2027-01-01]\n'+'-'.repeat(80)+'\n1. 가상 내보내기'};
   const importPath='/api/import/calendar-task';
   assert.equal((await call(importPath,importFile,friend.cookie)).status,403);
@@ -108,7 +140,8 @@ test('HTTPS two-person access, single use, CSRF, owner checks, live revocation a
   assert.equal((await call('/api/recover',{recovery,deviceName:'replay'})).status,410);
   const collected=logs.join('');
   for(const secret of [invite,recovery,link.invite,pending,recovered.body.recovery,
-    ...[owner,win,friend,recovered].map(r=>r.cookie.split('=')[1])]){
+    phone.body.invite,home.body.invite,phone.body.pin,home.body.pin,
+    ...[owner,win,friend,recovered,authorized,connectedHome].map(r=>r.cookie.split('=')[1])]){
     assert.ok(secret && !collected.includes(secret),'runtime output must omit credentials');
   }
 });

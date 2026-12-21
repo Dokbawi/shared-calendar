@@ -26,6 +26,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .countdown{color:var(--accent);font-size:12px;font-weight:700;white-space:nowrap}
 .code{margin:4px 0 6px;font-size:26px;letter-spacing:.115em;font-variant-numeric:tabular-nums;font-weight:700}
 .approval .actions{margin-top:10px}
+.quick-issue label{margin-top:10px}
+.quick-issue .actions{flex-wrap:wrap}
+.quick-issue input[readonly]{font-variant-numeric:tabular-nums;letter-spacing:.15em}
 .devices{list-style:none;padding:0;margin-top:5px}
 .devices li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0}
 .devices li+li{border-top:1px solid var(--line)}

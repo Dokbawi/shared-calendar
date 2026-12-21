@@ -167,6 +167,108 @@ test('only the owner can extend an existing friend device invite to one hour', t
   assert.throws(() => access.claim(awaitingApproval.pending), { status: 410 })
 })
 
+const quick = quickDevice => ({ target: 'friend', purpose: 'device', durationMinutes: 60, quickDevice })
+
+test('quick invitations require the owner, existing friend and separate PINs per device', t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { access, owner, db } = initialized(t)
+  assert.throws(() => access.invite(owner, quick('iphone')), { status: 409 })
+  const join = inviteAndRequest(access, owner, 'friend', 'join', '친구', '사무실 PC')
+  const friend = access.user(approveAndClaim(access, owner, join))
+
+  for (const options of [
+    quick(null), quick('arbitrary'),
+    { ...quick('iphone'), durationMinutes: 10 },
+    { ...quick('iphone'), purpose: 'join' },
+    { ...quick('home'), target: 'owner', durationMinutes: 10 },
+  ]) assert.throws(() => access.invite(owner, options), { status: 400 })
+  assert.throws(() => access.invite(friend, quick('iphone')), { status: 403 })
+
+  const replaced = access.invite(owner, quick('iphone'))
+  const home = access.invite(owner, quick('home'))
+  const phone = access.invite(owner, quick('iphone'))
+  const ordinary = access.invite(owner, { target: 'friend', purpose: 'device' })
+  const invites = access.info(owner).invites
+  assert.deepEqual(invites.map(row => row.id).sort(), [phone.id, home.id, ordinary.id].sort())
+  assert.deepEqual(invites.find(row => row.id === phone.id), {
+    id: phone.id, target: 'friend', purpose: 'device', name: friend.name,
+    expires: phone.expires, quickDevice: 'iphone',
+  })
+  assert.notEqual(phone.pin, home.pin)
+  for (const issued of [phone, home]) {
+    assert.match(issued.pin, /^\d{6}$/)
+    assert.equal(issued.expires, now + 60 * MINUTE)
+    const row = db.prepare('SELECT * FROM access_quick_invites WHERE id = ?').get(issued.id)
+    assert.ok(!Object.values(row).includes(issued.pin))
+    assert.ok(!Object.values(row).includes(issued.invite))
+  }
+  assert.throws(() => access.request(replaced.invite, '교체', replaced.pin), { status: 410 })
+  assert.throws(() => access.request(phone.invite, '번호 없음'), { status: 400 })
+  assert.throws(() => access.request(phone.invite, '번호 형식', 123456), { status: 400 })
+  assert.equal(db.prepare('SELECT attempts FROM access_quick_invites WHERE id = ?').get(phone.id).attempts, 0)
+  assert.throws(() => access.request(phone.invite, 'PC 번호로 아이폰', home.pin), { status: 400 })
+  assert.throws(() => access.request(home.invite, '아이폰 번호로 PC', phone.pin), { status: 400 })
+
+  const pending = access.request(ordinary.invite, '일반 요청', phone.pin)
+  assert.deepEqual(access.claim(pending.pending), { waiting: true })
+  assert.equal(access.info(owner).requests.length, 1)
+  now = phone.expires - 1
+  const connected = access.user(access.request(phone.invite, '내 아이폰', phone.pin).session)
+  assert.equal(connected.memberId, friend.memberId)
+  assert.equal(connected.role, 'friend')
+  assert.throws(() => access.request(phone.invite, '재사용', phone.pin), { status: 410 })
+  access.revoke(owner, connected.id)
+  assert.equal(access.device(connected.id), null)
+  assert.ok(access.device(friend.id), 'the office device remains connected')
+  now = home.expires
+  assert.throws(() => access.request(home.invite, '만료', home.pin), { status: 410 })
+})
+
+test('wrong PIN budget persists across reopening and session insertion failure rolls back', t => {
+  const { access, owner, db } = initialized(t)
+  const join = inviteAndRequest(access, owner, 'friend', 'join', '친구', '사무실')
+  const friend = access.user(approveAndClaim(access, owner, join))
+  const phone = access.invite(owner, quick('iphone'))
+  const home = access.invite(owner, quick('home'))
+  for (let n = 1; n <= 4; n++) {
+    assert.throws(() => access.request(phone.invite, '아이폰', home.pin), { status: 400 })
+    assert.equal(db.prepare('SELECT attempts FROM access_quick_invites WHERE id = ?').get(phone.id).attempts, n)
+  }
+  const reopened = new Access(db)
+  assert.throws(() => reopened.request(phone.invite, '마지막 시도', home.pin), { status: 410, inviteRemoved: true })
+  assert.throws(() => reopened.request(phone.invite, '취소 후', phone.pin), { status: 410 })
+  assert.deepEqual(reopened.info(owner).invites.map(row => row.id), [home.id])
+  db.exec("CREATE TRIGGER fail_quick_device BEFORE INSERT ON access_devices BEGIN SELECT RAISE(ABORT, 'quick device failure'); END")
+  assert.throws(() => reopened.request(home.invite, '집 PC', home.pin), /quick device failure/)
+  assert.deepEqual(reopened.info(owner).invites.map(row => row.id), [home.id])
+  db.exec('DROP TRIGGER fail_quick_device')
+  assert.equal(reopened.user(reopened.request(home.invite, '다시 시도', home.pin).session).memberId, friend.memberId)
+  assert.throws(() => reopened.request(home.invite, '재사용', home.pin), { status: 410 })
+})
+
+test('quick invitations can be cancelled and are invalidated by friend removal or owner recovery', t => {
+  const { access, owner, initial } = initialized(t)
+  const registerFriend = () => approveAndClaim(access, owner, inviteAndRequest(access, owner, 'friend', 'join', '친구', '사무실'))
+  const oldFriend = access.user(registerFriend())
+  const cancelled = access.invite(owner, quick('iphone'))
+  const removed = access.invite(owner, quick('home'))
+  access.cancel(owner, cancelled.id)
+  assert.throws(() => access.request(cancelled.invite, '취소', cancelled.pin), { status: 410 })
+  assert.equal(access.info(owner).invites[0].id, removed.id)
+  access.removeFriend(owner)
+  const newFriend = access.user(registerFriend())
+  assert.notEqual(oldFriend.memberId, newFriend.memberId)
+  assert.equal(access.device(oldFriend.id), null)
+  assert.throws(() => access.request(removed.invite, '이전 친구', removed.pin), { status: 410 })
+  const beforeRecovery = access.invite(owner, quick('iphone'))
+  const recovered = access.recover(initial.recovery, '새 소유자 PC')
+  assert.throws(() => access.request(beforeRecovery.invite, '복구 전', beforeRecovery.pin), { status: 410 })
+  const beforeReset = access.invite(access.user(recovered.session), quick('home'))
+  access.invalidateAll()
+  assert.throws(() => access.request(beforeReset.invite, '복원 전', beforeReset.pin), { status: 410 })
+})
+
 test('legacy invitations preserve the original target and purpose on reopen', t => {
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())

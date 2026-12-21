@@ -18,7 +18,7 @@ export const installGuide = `<details id="install-help" class="calendar-install"
     <dt>Windows 바탕화면 앱</dt><dd><a id="windows-download" href="/api/desktop/install" download hidden>Windows 설치 ZIP 받기</a>
     연결이 승인된 Windows 브라우저에서 ZIP을 받아 모두 풀고 Start-Calendar.cmd를 여세요.</dd>
   </dl>
-  <p class="muted">설치한 앱에서 초대 링크를 붙여넣어 기기를 연결하세요.</p>
+  <p class="muted">설치한 앱에서 초대 링크를 붙여넣으세요. 간편 초대라면 별도로 받은 6자리 번호를 입력하세요.</p>
 </details>`
 
 export const updatePanel = `<section id="calendar-updates" class="line calendar-updates" aria-labelledby="update-heading">

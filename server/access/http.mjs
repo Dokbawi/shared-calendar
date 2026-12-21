@@ -164,7 +164,7 @@ export function calendarServer({db,tls,origin,holidays}){
         if(user)fail(409,'이미 연결된 기기입니다.');
         limit(ip+path,path==='/api/claim'?100:12);
         if(path==='/api/request'){
-          result=access.request(b.invite,b.deviceName);
+          result=access.request(b.invite,b.deviceName,b.pin);
           if(result.pending){
             // Keep the bearer secret in a host-only, script-inaccessible cookie.
             const seconds=Math.max(0,Math.ceil((result.expires-Date.now())/1000));
@@ -203,7 +203,7 @@ export function calendarServer({db,tls,origin,holidays}){
       }else{
         if(user.role!=='owner')fail(403,'소유자만 관리할 수 있어요.');
         switch(path){
-          case '/api/invite': result=access.invite(user,{target:b.target,name:b.name,purpose:b.purpose,durationMinutes:b.durationMinutes});break;
+          case '/api/invite': result=access.invite(user,{target:b.target,name:b.name,purpose:b.purpose,durationMinutes:b.durationMinutes,quickDevice:b.quickDevice});break;
           case '/api/cancel': access.cancel(user,b.id);break;
           case '/api/decide':
             if(typeof b.approve!=='boolean')fail(400,'승인 여부가 필요합니다.');
@@ -216,6 +216,7 @@ export function calendarServer({db,tls,origin,holidays}){
       notify(true);
       reply(200,result);
     }catch(e){
+      if(e.inviteRemoved)notify(true);
       if(res.headersSent)return res.end();
       if(Number.isInteger(e.status)&&e.status>=400&&e.status<500)return reply(e.status,{error:e.message});
       reply(500,{error:'처리할 수 없어요. 잠시 후 다시 시도해 주세요.'});
