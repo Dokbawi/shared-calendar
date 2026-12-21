@@ -1,6 +1,11 @@
 """Exercise both launchers, real WebView2 and the signed bridge with disposable profiles."""
 from pathlib import Path
+import argparse
 import os
+import json
+import ctypes as c
+from ctypes import wintypes as w
+import re
 import base64
 import hashlib
 import shutil
@@ -8,6 +13,7 @@ import subprocess
 import tempfile
 import time
 import psutil
+import compare
 
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = "https://preview.example"
@@ -59,7 +65,115 @@ def change(file, old, new):
     file.write_text(content.replace(old, new), encoding="utf-8")
 
 
-def test(work):
+def panel_updates(work, site):
+    # Copy source web assets, then use the same signed archive and bridge as above.
+    asset_map = (ROOT/"server/cloudflare/assets.mjs").read_text(encoding="utf-8")
+    for url, path in re.findall(r"'(/[^']*)': '([^']+)'", asset_map):
+        if url == "/":
+            html = (ROOT/"client"/path).read_text(encoding="utf-8")
+            html = html.replace('src="/access.mjs"', 'src="/migration-panel.mjs"')
+            (site/"preview/index.html").write_text(html, encoding="utf-8")
+        else:
+            asset = site/url.lstrip("/")
+            asset.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT/"client"/path, asset)
+    (site/"release.json").rename(site/"desktop-release.json")
+    shutil.copyfile(Path(__file__).with_name("migration-panel.mjs"), site/"migration-panel.mjs")
+
+    assert compare.set_dpi_context(c.c_void_p(-4))
+    get_class = compare.bind(compare.user, "GetClassNameW", c.c_int, w.HWND, w.LPWSTR, c.c_int)
+    get_alpha = compare.bind(compare.user, "GetLayeredWindowAttributes", w.BOOL, w.HWND,
+                             c.POINTER(w.DWORD), c.POINTER(c.c_ubyte), c.POINTER(w.DWORD))
+    uia = compare.comtypes.client.GetModule("UIAutomationCore.dll")
+    automation = compare.comtypes.client.CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)
+
+    def calendar(process):
+        descendants = {child.pid for child in psutil.Process(process.pid).children(recursive=True)}
+        handles = []
+
+        @compare.window_callback
+        def find(hwnd, _):
+            pid = w.DWORD()
+            compare.get_pid(hwnd, c.byref(pid))
+            if pid.value in descendants:
+                name = c.create_unicode_buffer(128)
+                get_class(hwnd, name, len(name))
+                if name.value == "SharedCalendarRustWindow" and compare.is_visible(hwnd):
+                    handles.append(hwnd)
+            return True
+
+        compare.enum_windows(find, 0)
+        return handles[0] if handles else None
+
+    def window_settings(hwnd):
+        alpha = c.c_ubyte()
+        assert get_alpha(hwnd, None, c.byref(alpha), None)
+        return compare.window_bounds(hwnd), alpha.value
+
+    def click_update(hwnd):
+        root = automation.ElementFromHandle(hwnd)
+        condition = automation.CreatePropertyCondition(uia.UIA_AutomationIdPropertyId, "update-now")
+        button = root.FindFirst(uia.TreeScope_Descendants, condition)
+        if not button or button.CurrentIsOffscreen:
+            return False
+        assert button.CurrentIsEnabled
+        button.GetCurrentPattern(uia.UIA_InvokePatternId).QueryInterface(uia.IUIAutomationInvokePattern).Invoke()
+        return True
+
+    for mode in ("manual", "automatic"):
+        profile = work/(mode+"-panel")
+        profile.mkdir()
+        trace = profile/"trace"
+        env = dict(os.environ, CALENDAR_ORIGIN=ORIGIN, LOCALAPPDATA=str(profile),
+                   FIXTURE_SITE=str(site), FIXTURE_TRACE=str(trace))
+        env.pop("CRASH_ONCE", None)
+        geometry = compare.geometry()
+        layout = dict(zip(("X", "Y", "Width", "Height", "Opacity"), (*geometry, 72)))
+        record = profile/"SharedCalendar/Desktop/window.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps(layout), encoding="utf-8")
+
+        def lines():
+            return trace.read_text(encoding="utf-8").splitlines() if trace.exists() else []
+
+        for preparing in (True, False):
+            (site/"fixture-config.mjs").write_text(
+                f"export const mode={json.dumps(mode)}, preparing={json.dumps(preparing)};", encoding="utf-8")
+            trace.write_text("", encoding="utf-8")
+            proc = subprocess.Popen([work/"rust"/EXE], cwd=work/"rust", env=env)
+            try:
+                compare.wait_for(lambda: "/calendar-0.6.0" in lines(), "rendered 0.6 fixture calendar", proc, 30)
+                if preparing or mode == "manual":
+                    old = compare.wait_for(lambda: calendar(proc), "visible 0.6 fixture", proc)
+                    assert window_settings(old) == (geometry, 184)
+                if not preparing:
+                    if mode == "manual":
+                        compare.wait_for(lambda: "/manual-ready" in lines(), "signed Windows update offered", proc)
+                        assert "/calendar-0.7.0" not in lines()
+                        compare.wait_for(lambda: click_update(old), "invoke Windows update button", proc)
+                    compare.wait_for(lambda: "/calendar-0.7.0" in lines(), "rendered calendar after relaunch", proc, 40)
+                    current = compare.wait_for(lambda: calendar(proc), "visible 0.7 fixture", proc)
+                    assert window_settings(current) == (geometry, 184)
+                    assert lines().index("/calendar-0.6.0") < lines().index("/calendar-0.7.0")
+                    compare.wait_for(
+                        lambda: len(list(profile.rglob("active.json"))) == 1, "0.7 release committed", proc)
+                assert compare.post(old if preparing else current, 0x0010, 0, 0)
+                assert proc.wait(timeout=20) == 0
+                assert json.loads(record.read_text()) == layout
+                assert not any(line.startswith("/error-") for line in lines())
+            finally:
+                print(mode, "prepare" if preparing else "update", lines()[-20:], flush=True)
+                if proc.poll() is None:
+                    tree = psutil.Process(proc.pid)
+                    for child in reversed(tree.children(recursive=True)):
+                        if child.is_running():
+                            child.kill()
+                    proc.kill()
+                    proc.wait()
+        print(mode, "Windows 0.6.0 -> 0.7.0; same paired device, private entry visible, bounds and 72% opacity preserved", flush=True)
+
+
+def test(work, panel_only=False):
     # Only the fixture builds redirect the origin to local files and use a private instance name.
     # The 0.3 WebView2 profile must be found unchanged by the native process.
     desktop = work / "client/desktop"
@@ -127,8 +241,9 @@ def test(work):
     for name in ("release.json","update.bin"):
         shutil.copyfile(target/name, site/name)
     key=(target/"test-public-key.txt").read_text()
-    run("dotnet","publish",project,"-c","Release","-o","dotnet","-p:Version=0.3.0",
-        "-p:DesktopUpdatePublicKey="+key)
+    if not panel_only:
+        run("dotnet","publish",project,"-c","Release","-o","dotnet","-p:Version=0.3.0",
+            "-p:DesktopUpdatePublicKey="+key)
     change(native/"Cargo.toml",'version = "0.7.0"', 'version = "0.6.0"')
     change(native/"Cargo.lock",'name = "shared-calendar"\nversion = "0.7.0"',
            'name = "shared-calendar"\nversion = "0.6.0"')
@@ -137,6 +252,9 @@ def test(work):
     (work/"rust").mkdir()
     shutil.copyfile(Path(os.environ["CARGO_TARGET_DIR"])/"release/shared-calendar.exe",work/"rust"/EXE)
     shutil.copytree(target/"windows/runtimes",work/"rust/runtimes")
+    if panel_only:
+        panel_updates(work, site)
+        return
     for mode, version in [("dotnet","0.3.0"),("rust","0.6.0")]:
         profile = work/(mode+"-profile")
         trace = profile/"trace"
@@ -193,19 +311,24 @@ def test(work):
     lines = trace.read_text().splitlines()
     assert "/old-closed" in lines and "/version-0.7.0" not in lines
     print("Failed active.json commit: previous version restored and retained on relaunch")
+    panel_updates(work, site)
 
 
 if __name__=="__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--panel-only", action="store_true", help="run the Windows manual and automatic panel scenarios")
+    args = parser.parse_args()
     scratch=tempfile.TemporaryDirectory(prefix="cal-migrate-")
     try:
-        test(Path(scratch.name))
+        test(Path(scratch.name), panel_only=args.panel_only)
     finally:
         # WebView2 closes the profile lock asynchronously after a process exits.
         for attempt in range(40):
             try:
                 scratch.cleanup()
                 break
-            except PermissionError:
-                if attempt==39:
+            except OSError as error:
+                # WebView2 may write an EdgeSessions record during directory cleanup.
+                if attempt == 39 or not (isinstance(error, PermissionError) or error.winerror == 145):
                     raise
                 time.sleep(0.5)
